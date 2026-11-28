@@ -141,6 +141,41 @@ async function updateJob(id, fields) {
   await pool.query('UPDATE public.stem_jobs SET ' + sets.join(', ') + ' WHERE id = $1', values);
 }
 
+// Wake the free GitHub-hosted CPU worker immediately after a successful upload.
+// GITHUB_ACTIONS_TOKEN is a fine-grained token with Actions: write on demtaiwo1-eng/Stem.
+async function dispatchFreeWorker(jobId) {
+  const token = process.env.GITHUB_ACTIONS_TOKEN;
+  if (!token) {
+    console.warn('GITHUB_ACTIONS_TOKEN is not configured; job will be picked up by the five-minute queue schedule.', jobId);
+    return { dispatched: false, reason: 'scheduled-fallback' };
+  }
+  const repository = process.env.GITHUB_ACTIONS_REPOSITORY || 'demtaiwo1-eng/Stem';
+  const workflow = process.env.GITHUB_ACTIONS_WORKFLOW || 'stem-free-cpu-worker.yml';
+  const ref = process.env.GITHUB_ACTIONS_REF || 'main';
+  try {
+    const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/${workflow}/dispatches`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + token,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ ref })
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500);
+      console.error('Could not dispatch the free STEM worker:', response.status, detail);
+      return { dispatched: false, reason: 'dispatch-failed' };
+    }
+    console.log('Dispatched free STEM CPU worker for queued upload', jobId);
+    return { dispatched: true };
+  } catch (error) {
+    console.error('Free STEM worker dispatch request failed:', error.message);
+    return { dispatched: false, reason: 'dispatch-failed' };
+  }
+}
+
 async function uploadFile(key, filePath, contentType) {
   const uploader = new Upload({
     client: s3,
@@ -224,7 +259,15 @@ app.post('/api/jobs', uploadLimiter, upload.single('audio'), asyncRoute(async (r
       [id, originalName, inputKey, MODEL, outputFormat, req.file.size, req.file.mimetype || 'application/octet-stream', ext === '.zip' ? 'zip' : 'audio']
     );
   } finally { await fs.promises.rm(req.file.path, { force: true }).catch(() => {}); }
-  res.status(202).json({ id, status: 'queued', statusUrl: '/api/jobs/' + id, processor: 'cloud-demucs' });
+  // The source is safely stored and the queued job is committed before waking the worker.
+  const worker = await dispatchFreeWorker(id);
+  res.status(202).json({
+    id, status: 'queued', statusUrl: '/api/jobs/' + id, processor: 'cloud-demucs',
+    workerDispatched: worker.dispatched,
+    message: worker.dispatched
+      ? 'Upload complete. The free CPU separation worker has been started.'
+      : 'Upload complete. Your job is queued and will be picked up by the automatic worker schedule.'
+  });
 }));
 
 app.get('/api/jobs/:id', asyncRoute(async (req, res) => {
