@@ -94,10 +94,24 @@ def process_track(track, output_dir, model, output_format, work, index, total):
     track_dir = work / "pack" / safe_track_name(track.name)
     track_dir.mkdir(parents=True, exist_ok=True)
     found = 0
+    missing = []
     for stem in STEMS:
         wav = result_dir / f"{stem}.wav"
-        if not wav.exists():
+        if not wav.is_file() or wav.stat().st_size <= 44:
+            missing.append(stem)
             continue
+        # Confirm every expected source file is a readable, non-empty audio stream.
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(wav)],
+            check=True, capture_output=True, text=True, timeout=120
+        )
+        try:
+            duration = float(probe.stdout.strip())
+        except ValueError as exc:
+            raise RuntimeError(f"Demucs produced an unreadable {stem} stem for {track.name}.") from exc
+        if duration <= 0:
+            raise RuntimeError(f"Demucs produced an empty {stem} stem for {track.name}.")
         destination = track_dir / f"{safe_track_name(track.name)}_{stem}.{output_format}"
         if output_format == "wav":
             shutil.copy2(wav, destination)
@@ -107,9 +121,14 @@ def process_track(track, output_dir, model, output_format, work, index, total):
                  "-codec:a", "libmp3lame", "-q:a", "2", str(destination)],
                 check=True, timeout=3600
             )
+        if not destination.is_file() or destination.stat().st_size <= 44:
+            raise RuntimeError(f"The exported {stem} stem is empty for {track.name}.")
         found += 1
-    if found < 4:
-        raise RuntimeError(f"Demucs returned only {found} stems for {track.name}.")
+    if missing or found != len(STEMS):
+        raise RuntimeError(
+            f"Demucs did not return all six stems for {track.name}; missing: "
+            + (", ".join(missing) if missing else "unknown output")
+        )
 
 
 def make_archive(work):
