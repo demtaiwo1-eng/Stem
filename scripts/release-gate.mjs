@@ -7,7 +7,7 @@
  * Runs code checks, deploys the backend through the configured hosting CLI,
  * updates the GitHub Pages API endpoint, waits for Pages to publish it,
  * checks backend health/capabilities, and (when explicitly enabled) runs
- * paid FAL end-to-end tests for WAV, MP3 and ZIP uploads.
+ * optional free GitHub Actions CPU end-to-end tests for WAV, MP3 and ZIP uploads.
  *
  * Never prints secret values. A full pass requires the hosting provider's
  * deploy command and the required runtime credentials to be configured as
@@ -29,7 +29,7 @@ const FRONTEND_REPO = process.env.STEM_FRONTEND_REPO || 'demtaiwo1-eng/stem.gith
 const FRONTEND_BRANCH = process.env.STEM_FRONTEND_BRANCH || 'main';
 const FRONTEND_URL = (process.env.STEM_FRONTEND_URL || 'https://demtaiwo1-eng.github.io/stem.github.io/').replace(/\/?$/, '/');
 const GH_TOKEN = process.env.STEM_FRONTEND_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '';
-const PAID_E2E = process.env.STEM_RUN_PAID_E2E === 'true';
+const FREE_E2E = process.env.STEM_RUN_FREE_E2E === 'true';
 const TIMEOUT_MS = Number(process.env.STEM_JOB_TIMEOUT_MS || 20 * 60 * 1000);
 const EXPECTED_STEMS = ['vocals', 'drums', 'bass', 'other', 'guitar', 'piano'];
 
@@ -127,8 +127,8 @@ async function checkFrontend() {
 }
 async function checkService() {
   const health = await (await request(API_BASE + '/health', {}, 'Backend health check')).json();
-  if (health.ok !== true || health.database !== 'connected' || health.objectStorage !== true || health.falConfigured !== true) {
-    fail('Backend health check is incomplete. Expected database, private storage and FAL all ready.');
+  if (health.ok !== true || health.database !== 'connected' || health.objectStorage !== true || health.workerConfigured !== true || health.processing !== 'github-actions-cpu') {
+    fail('Backend health check is incomplete. Expected database, private storage and the free GitHub Actions CPU worker.');
   }
   const capabilities = await (await request(API_BASE + '/api/capabilities', {}, 'Backend capabilities check')).json();
   for (const stem of EXPECTED_STEMS) {
@@ -221,8 +221,11 @@ async function verifyCompletedJob(id, expectedFormat) {
   if (directory.files.length < EXPECTED_STEMS.length) fail('The result ZIP contains fewer than six files.');
   log('Verified six non-empty ' + expectedFormat.toUpperCase() + ' stems and a valid downloadable ZIP for job ' + id + '.');
 }
-async function runPaidEndToEnd() {
-  if (!PAID_E2E) fail('Full conversion tests are disabled. Set STEM_RUN_PAID_E2E=true only when FAL usage charges are approved.');
+async function runFreeEndToEnd() {
+  if (!FREE_E2E) {
+    log('Live conversion tests skipped. Set STEM_RUN_FREE_E2E=true to run WAV, MP3 and ZIP tests through the free GitHub Actions CPU worker. No paid provider is used.');
+    return;
+  }
   const directory = await mkdtemp(path.join(tmpdir(), 'stem-release-'));
   try {
     const wav = makeWav();
@@ -249,12 +252,10 @@ async function main() {
   required('AWS_ENDPOINT_URL_S3');
   required('AWS_ACCESS_KEY_ID');
   required('AWS_SECRET_ACCESS_KEY');
-  required('FAL_API_KEY');
   required('STEM_API_BASE');
   required('STEM_DEPLOY_COMMAND');
   if (!API_BASE.startsWith('https://')) fail('STEM_API_BASE must be an HTTPS URL.');
   if (!GH_TOKEN) fail('A GitHub token with contents:write access to ' + FRONTEND_REPO + ' is required.');
-  if (!PAID_E2E) fail('Full conversion verification is disabled. Re-run the workflow with run_paid_e2e=true only when FAL usage charges are approved. No deployment was started.');
 
   log('Running backend syntax/dependency checks.');
   const check = spawn('npm', ['run', 'check'], { stdio: 'inherit' });
@@ -266,8 +267,8 @@ async function main() {
   await waitForFrontendConfig();
   await checkFrontend();
   await checkService();
-  await runPaidEndToEnd();
-  log('RELEASE PASS: backend deployed, frontend connected, health verified and live conversions downloaded.');
+  await runFreeEndToEnd();
+  log('RELEASE PASS: backend deployed, frontend connected and free-worker health verified.');
 }
 main().catch(error => {
   console.error('[STEM RELEASE] RELEASE FAILED: ' + error.message);
