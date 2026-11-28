@@ -50,6 +50,7 @@ const s3 = new S3Client({
   } : undefined
 });
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus']);
+const EXPECTED_STEMS = new Set(['vocals', 'drums', 'bass', 'guitar', 'piano', 'other']);
 const MAX_ZIP_TRACKS = Number(process.env.MAX_ZIP_TRACKS || 20);
 const MAX_ZIP_UNPACKED_MB = Number(process.env.MAX_ZIP_UNPACKED_MB || 1024);
 const apiLimiter = rateLimit({
@@ -304,6 +305,20 @@ async function persistResultArchive(job, archivePath, processorName) {
         stem: stemMatch ? stemMatch[1].toLowerCase() : stemBase,
         fileName: relativeName, objectKey, sizeBytes: stat.size, contentType
       });
+    }
+    // Do not mark a job complete unless every input track has all six usable stem entries.
+    const stemsByTrack = new Map();
+    for (const file of manifestFiles) {
+      if (!EXPECTED_STEMS.has(file.stem)) throw new Error('The result archive contains an unrecognised stem: ' + file.stem);
+      const trackName = file.track || 'Main recording';
+      if (!stemsByTrack.has(trackName)) stemsByTrack.set(trackName, new Set());
+      const trackStems = stemsByTrack.get(trackName);
+      if (trackStems.has(file.stem)) throw new Error('The result archive contains a duplicate ' + file.stem + ' stem for ' + trackName + '.');
+      trackStems.add(file.stem);
+    }
+    for (const [trackName, trackStems] of stemsByTrack) {
+      const missing = [...EXPECTED_STEMS].filter(stem => !trackStems.has(stem));
+      if (missing.length) throw new Error('The result archive is incomplete for ' + trackName + '. Missing: ' + missing.join(', '));
     }
     const files = await Promise.all(manifestFiles.map(async file => ({
       ...file, downloadUrl: await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey }), { expiresIn: 60 * 60 })
