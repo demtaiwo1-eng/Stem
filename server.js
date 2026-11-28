@@ -393,23 +393,33 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
   const job = result.rows[0];
   if (!job || job.status !== 'completed') return res.status(404).json({ error: 'Result is not ready.' });
 
-  const manifestFiles = Array.isArray(job.result_manifest?.files) ? job.result_manifest.files : [];
-  const archiveName = 'STEM-' + safeName(job.original_name).replace(/\.[^.]+$/, '') + '-stems.zip';
+  const archiveName = 'STEM-' + safeName(job.original_name).replace(/\\.[^.]+$/, '') + '-stems.zip';
+  const range = String(req.get('range') || '');
+  if (range && !/^bytes=\\d*-\\d*$/.test(range)) return res.status(416).end();
 
-  // Legacy completed jobs may only have the worker-created ZIP in private storage.
-  if (!manifestFiles.length) {
-    if (!job.result_key) return res.status(404).json({ error: 'No downloadable stems were found.' });
-    const storedArchive = await getObjectStream(job.result_key);
+  // Prefer the complete ZIP produced and uploaded by the worker. It was built
+  // with Python's ZIP writer, avoiding a long re-archive operation per download.
+  if (job.result_key) {
+    const storedArchive = await s3.send(new GetObjectCommand({
+      Bucket: BUCKET,
+      Key: job.result_key,
+      ...(range ? { Range: range } : {})
+    }));
+    res.status(range ? 206 : 200);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', 'attachment; filename="' + archiveName + '"');
     res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Accept-Ranges', 'bytes');
     if (storedArchive.ContentLength != null) res.setHeader('Content-Length', String(storedArchive.ContentLength));
+    if (storedArchive.ContentRange) res.setHeader('Content-Range', storedArchive.ContentRange);
     await pipeline(storedArchive.Body, res);
     return;
   }
 
-  // Finish the ZIP on disk before sending headers. This prevents a partial or
-  // truncated archive from being presented to the browser as a successful download.
+  // Older completed jobs without a worker archive can be rebuilt from stems.
+  const manifestFiles = Array.isArray(job.result_manifest?.files) ? job.result_manifest.files : [];
+  if (!manifestFiles.length) return res.status(404).json({ error: 'No downloadable stems were found.' });
+
   const archivePath = path.join(TMP_DIR, 'download-' + randomUUID() + '.zip');
   const output = fs.createWriteStream(archivePath, { flags: 'wx' });
   const zip = archiver('zip', { zlib: { level: 0 } });
@@ -425,11 +435,9 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
     const usedNames = new Set();
     for (const file of manifestFiles) {
       const key = String(file.objectKey || '');
-      if (!key.startsWith('results/' + req.params.id + '/')) {
-        throw new Error('A stem object does not belong to this job.');
-      }
+      if (!key.startsWith('results/' + req.params.id + '/')) throw new Error('A stem object does not belong to this job.');
       const relativeName = String(file.fileName || path.basename(key))
-        .replace(/\\/g, '/')
+        .replace(/\\\\/g, '/')
         .split('/')
         .filter(part => part && part !== '.' && part !== '..')
         .map(part => safeName(part))
@@ -447,12 +455,10 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
       if (!storedStem.Body) throw new Error('A stored stem is empty: ' + entryName);
       zip.append(storedStem.Body, { name: entryName });
     }
-
     await zip.finalize();
     await archiveFinished;
     const stat = await fs.promises.stat(archivePath);
     if (!stat.size) throw new Error('The generated ZIP archive is empty.');
-
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', 'attachment; filename="' + archiveName + '"');
     res.setHeader('Content-Length', String(stat.size));
@@ -466,6 +472,12 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
 
 app.use((err, _req, res, _next) => {
   console.error('STEM API error:', err.message);
+  // A browser may cancel or time out a large download. Do not try to write a
+  // JSON error after headers have been sent or after the socket has closed.
+  if (res.headersSent || res.destroyed) {
+    if (!res.destroyed) res.destroy(err);
+    return;
+  }
   const status = err instanceof multer.MulterError ? 413 : (err.status || 400);
   res.status(status).json({ error: err.message || 'Request failed.' });
 });
