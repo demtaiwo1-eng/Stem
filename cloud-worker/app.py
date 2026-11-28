@@ -120,6 +120,16 @@ def make_archive(work):
                 archive.write(item, item.relative_to(work / "pack").as_posix())
     if archive_path.stat().st_size == 0:
         raise RuntimeError("The result archive is empty.")
+    # Re-open the completed archive and read every member to verify its CRC
+    # before uploading it as the downloadable result.
+    with zipfile.ZipFile(archive_path, "r") as check:
+        bad_member = check.testzip()
+        if bad_member is not None:
+            raise RuntimeError(f"ZIP integrity check failed for {bad_member}.")
+        members = check.namelist()
+        if not members:
+            raise RuntimeError("The result archive contains no files.")
+    log.info("ZIP integrity check passed: %s members, %s bytes", len(members), archive_path.stat().st_size)
     return archive_path
 
 
