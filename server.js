@@ -395,61 +395,73 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
 
   const manifestFiles = Array.isArray(job.result_manifest?.files) ? job.result_manifest.files : [];
   const archiveName = 'STEM-' + safeName(job.original_name).replace(/\.[^.]+$/, '') + '-stems.zip';
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="' + archiveName + '"');
-  res.setHeader('Cache-Control', 'private, no-store');
 
-  // Older jobs may only have the original worker-created archive. Keep those downloadable.
+  // Legacy completed jobs may only have the worker-created ZIP in private storage.
   if (!manifestFiles.length) {
     if (!job.result_key) return res.status(404).json({ error: 'No downloadable stems were found.' });
     const storedArchive = await getObjectStream(job.result_key);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + archiveName + '"');
+    res.setHeader('Cache-Control', 'private, no-store');
     if (storedArchive.ContentLength != null) res.setHeader('Content-Length', String(storedArchive.ContentLength));
     await pipeline(storedArchive.Body, res);
     return;
   }
 
-  // Rebuild the ZIP from the verified private stem objects. This avoids serving a
-  // damaged/stale worker ZIP and makes the bundle independent of signed URL expiry.
+  // Finish the ZIP on disk before sending headers. This prevents a partial or
+  // truncated archive from being presented to the browser as a successful download.
+  const archivePath = path.join(TMP_DIR, 'download-' + randomUUID() + '.zip');
+  const output = fs.createWriteStream(archivePath, { flags: 'wx' });
   const zip = archiver('zip', { zlib: { level: 0 } });
-  zip.on('warning', error => {
-    if (error.code === 'ENOENT') console.warn('STEM ZIP warning:', error.message);
-    else zip.emit('error', error);
+  const archiveFinished = new Promise((resolve, reject) => {
+    output.once('close', resolve);
+    output.once('error', reject);
+    zip.once('error', reject);
+    zip.on('warning', reject);
   });
-  zip.on('error', error => {
-    console.error('STEM ZIP creation failed:', error.message);
-    if (!res.headersSent) res.status(500).end('Unable to package the stem files.');
-    else res.destroy(error);
-  });
-  res.on('close', () => {
-    if (!res.writableEnded) zip.destroy();
-  });
-  zip.pipe(res);
 
-  const usedNames = new Set();
-  for (const file of manifestFiles) {
-    const key = String(file.objectKey || '');
-    if (!key.startsWith('results/' + req.params.id + '/')) {
-      throw new Error('A stem object does not belong to this job.');
+  try {
+    zip.pipe(output);
+    const usedNames = new Set();
+    for (const file of manifestFiles) {
+      const key = String(file.objectKey || '');
+      if (!key.startsWith('results/' + req.params.id + '/')) {
+        throw new Error('A stem object does not belong to this job.');
+      }
+      const relativeName = String(file.fileName || path.basename(key))
+        .replace(/\\/g, '/')
+        .split('/')
+        .filter(part => part && part !== '.' && part !== '..')
+        .map(part => safeName(part))
+        .join('/') || 'stem.wav';
+      let entryName = relativeName;
+      if (usedNames.has(entryName)) {
+        const ext = path.posix.extname(entryName);
+        const base = ext ? entryName.slice(0, -ext.length) : entryName;
+        let suffix = 2;
+        while (usedNames.has(base + '-' + suffix + ext)) suffix += 1;
+        entryName = base + '-' + suffix + ext;
+      }
+      usedNames.add(entryName);
+      const storedStem = await getObjectStream(key);
+      if (!storedStem.Body) throw new Error('A stored stem is empty: ' + entryName);
+      zip.append(storedStem.Body, { name: entryName });
     }
-    const relativeName = String(file.fileName || path.basename(key))
-      .replace(/\\/g, '/')
-      .split('/')
-      .filter(part => part && part !== '.' && part !== '..')
-      .map(part => safeName(part))
-      .join('/') || 'stem.wav';
-    let entryName = relativeName;
-    if (usedNames.has(entryName)) {
-      const ext = path.posix.extname(entryName);
-      const base = entryName.slice(0, -ext.length);
-      let suffix = 2;
-      while (usedNames.has(base + '-' + suffix + ext)) suffix += 1;
-      entryName = base + '-' + suffix + ext;
-    }
-    usedNames.add(entryName);
-    const storedStem = await getObjectStream(key);
-    zip.append(storedStem.Body, { name: entryName });
+
+    await zip.finalize();
+    await archiveFinished;
+    const stat = await fs.promises.stat(archivePath);
+    if (!stat.size) throw new Error('The generated ZIP archive is empty.');
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + archiveName + '"');
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Cache-Control', 'private, no-store');
+    await pipeline(fs.createReadStream(archivePath), res);
+  } finally {
+    zip.destroy();
+    await fs.promises.rm(archivePath, { force: true }).catch(() => {});
   }
-  await zip.finalize();
 }));
 
 app.use((err, _req, res, _next) => {
