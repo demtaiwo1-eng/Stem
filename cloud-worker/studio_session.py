@@ -199,3 +199,60 @@ def build_studio_session(tracks, work):
     )
     (report_dir / "studio-session-report.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
     return report
+
+
+def write_mixdown_handoff(source_tracks, work, model, output_format):
+    import csv
+    root = Path(work) / "pack" / "STEM-Studio-Session"
+    root.mkdir(parents=True, exist_ok=True)
+    pack = Path(work) / "pack"
+    stem_pattern = re.compile(r"_(vocals|drums|bass|guitar|piano|other)$", re.I)
+    stem_files = []
+    rates = []
+    for path in sorted(pack.rglob("*")):
+        if not path.is_file() or not stem_pattern.search(path.stem):
+            continue
+        details = probe(path)
+        rates.append(details["sample_rate_hz"])
+        stem_files.append({
+            "track_folder": path.parent.relative_to(pack).as_posix(),
+            "stem": stem_pattern.search(path.stem).group(1).lower(),
+            "file": path.relative_to(pack).as_posix(),
+            "duration_seconds": details["duration_seconds"],
+            "sample_rate_hz": details["sample_rate_hz"],
+            "channels": details["channels"],
+            "bits_per_sample": details["bits_per_sample"]
+        })
+    dominant_rate = max(set(rates), key=rates.count) if rates else None
+    handoff = {
+        "schema_version": "1.0",
+        "status": "READY_FOR_DAW_IMPORT_NOT_MIXED_OR_MASTERED",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "separation_model": model,
+        "stem_output_format": output_format,
+        "source_tracks": [Path(track).name for track in source_tracks],
+        "recommended_session_sample_rate_hz": dominant_rate,
+        "stem_files": stem_files,
+        "mix_status": "NOT_MIXED",
+        "master_status": "NOT_MASTERED",
+        "engineer_actions": [
+            "Import all stem files into a DAW and preserve their shared start position.",
+            "Confirm tempo, bar alignment, source offsets and phase before editing.",
+            "Set track gain and headroom before EQ, compression or bus processing.",
+            "Audition every stem in solo and in context; repair separation artifacts.",
+            "Build the artistic balance, automation, effects and transitions.",
+            "Export the agreed lossless master and alternate deliverables.",
+            "Reopen and audition the final render; complete delivery-spec and engineer sign-off."
+        ],
+        "limitations": [
+            "Demucs stems are estimates and may contain bleed or artifacts.",
+            "The handoff does not include a DAW-native project file or VST/AU plugin state.",
+            "No final stereo mix or mastering processing is applied."
+        ]
+    }
+    (root / "mixdown-handoff.json").write_text(json.dumps(handoff, indent=2), encoding="utf-8")
+    with (root / "mixdown-handoff.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["track_folder", "stem", "file", "duration_seconds", "sample_rate_hz", "channels", "bits_per_sample"])
+        writer.writeheader()
+        writer.writerows(stem_files)
+    return handoff
