@@ -27,32 +27,80 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
       - name: Download original files from SwissTransfer
         shell: bash
         run: |
           set -euo pipefail
+          python -m pip install --disable-pip-version-check requests
           mkdir -p public/audio/originals
-          npx --yes swish-dl@latest "https://www.swisstransfer.com/dl/01a2266f-b7f2-774b-b0ed-1b8634a2aaa0" --output public/audio/originals --no-resume
+          python <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+          import requests
+
+          transfer_id = "01a2266f-b7f2-774b-b0ed-1b8634a2aaa0"
+          api = "https://www.swisstransfer.com/api"
+          headers = {
+              "User-Agent": "swisstransfer-webext/1.0",
+              "Cookie": "webext=1",
+              "Referer": "swish/1.0.2",
+              "Accept": "application/json, text/plain, */*",
+          }
+          out = Path("public/audio/originals")
+          out.mkdir(parents=True, exist_ok=True)
+
+          response = requests.get(f"{api}/links/{transfer_id}", headers=headers, timeout=60)
+          response.raise_for_status()
+          payload = response.json()
+          data = payload.get("data") or {}
+          message = data.get("message")
+          if message:
+              raise RuntimeError(f"SwissTransfer refused the transfer: {message}")
+          container = data.get("container") or {}
+          files = container.get("files") or []
+          download_host = data.get("downloadHost")
+          link_uuid = data.get("linkUUID") or transfer_id
+          if not files or not download_host:
+              raise RuntimeError("SwissTransfer did not return downloadable file metadata. The transfer may have expired or require a password.")
+          print(f"Transfer found: {len(files)} file(s)")
+          total = 0
+          for item in files:
+              file_uuid = item.get("UUID")
+              original_name = item.get("fileName") or f"audio-{file_uuid}"
+              name = Path(original_name.replace("\\", "/")).name
+              name = re.sub(r'[\\x00-\\x1f<>:"/\\\\|?*]', "_", name).strip(" .")
+              if not name or not file_uuid:
+                  raise RuntimeError("SwissTransfer returned an invalid file entry.")
+              expected = int(item.get("fileSizeInBytes") or 0)
+              if expected <= 0:
+                  raise RuntimeError(f"Missing or invalid file size for {name}.")
+              if expected >= 104857600:
+                  raise RuntimeError(f"{name} is {expected} bytes; GitHub regular Git files must be below 100 MiB.")
+              url = f"https://{download_host}/api/download/{link_uuid}/{file_uuid}"
+              destination = out / name
+              print(f"Downloading {name} ({expected} bytes)")
+              with requests.get(url, headers=headers, stream=True, timeout=(60, 900)) as download:
+                  download.raise_for_status()
+                  written = 0
+                  with destination.open("wb") as target:
+                      for chunk in download.iter_content(chunk_size=1024 * 1024):
+                          if chunk:
+                              target.write(chunk)
+                              written += len(chunk)
+              if written != expected:
+                  destination.unlink(missing_ok=True)
+                  raise RuntimeError(f"Size verification failed for {name}: expected {expected}, received {written}.")
+              total += written
+              print(f"Verified {name}: {written} bytes")
+          if not list(out.iterdir()):
+              raise RuntimeError("No files were downloaded.")
+          print(f"Successfully downloaded {len(files)} file(s), {total} bytes total.")
+          PY
           echo "Downloaded files:"
           find public/audio/originals -maxdepth 1 -type f -printf '%f (%s bytes)\n'
           test "$(find public/audio/originals -maxdepth 1 -type f | wc -l)" -gt 0
-          # GitHub rejects individual regular Git files at 100 MiB.
-          while IFS= read -r -d '' file; do
-            size=$(stat -c%s "$file")
-            if [ "$size" -ge 104857600 ]; then
-              echo "::error::$(basename "$file") is ${size} bytes; regular Git files must be below 100 MiB."
-              exit 1
-            fi
-            if [ "$size" -eq 0 ]; then
-              echo "::error::$(basename "$file") is empty."
-              exit 1
-            fi
-          done < <(find public/audio/originals -maxdepth 1 -type f -print0)
 
       - name: Record SHA-256 checksums
         shell: bash
