@@ -1,0 +1,163 @@
+"""STEM studio-session inspection and vocal-composite utilities.
+
+This is a conservative preparation pass, not an automatic mastering engineer.
+It never labels a session release-ready: human listening and sign-off remain mandatory.
+"""
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+VOCAL_HINTS = re.compile(r"(vocal|vox|voice|lead|back|bgv|choir|chorus|harmon|double|adlib|ad_lib|gang)", re.I)
+BACKING_HINTS = re.compile(r"(back|bgv|choir|chorus|harmon|double|gang)", re.I)
+
+
+def run(command, timeout=300):
+    return subprocess.run(command, check=True, capture_output=True, text=True, timeout=timeout)
+
+
+def probe(path):
+    result = run([
+        "ffprobe", "-v", "error", "-show_entries",
+        "format=duration,size:stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample",
+        "-of", "json", str(path)
+    ])
+    data = json.loads(result.stdout or "{}")
+    stream = next((s for s in data.get("streams", []) if s.get("codec_name")), {})
+    duration = float(data.get("format", {}).get("duration") or 0)
+    return {
+        "file": path.name,
+        "duration_seconds": round(duration, 4),
+        "size_bytes": int(data.get("format", {}).get("size") or path.stat().st_size),
+        "codec": stream.get("codec_name"),
+        "sample_rate_hz": int(stream.get("sample_rate") or 0),
+        "channels": int(stream.get("channels") or 0),
+        "bits_per_sample": int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample") or 0),
+        "readable": duration > 0 and path.stat().st_size > 44
+    }
+
+
+def loudness_probe(path):
+    # EBU R128 integrated loudness and true-peak measurements; output is diagnostic only.
+    result = subprocess.run(
+        ["ffmpeg", "-nostats", "-hide_banner", "-i", str(path), "-filter_complex", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=900
+    )
+    text = (result.stderr or "") + (result.stdout or "")
+    def last(pattern):
+        matches = re.findall(pattern, text, re.I)
+        return float(matches[-1]) if matches else None
+    return {
+        "integrated_lufs": last(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS"),
+        "loudness_range_lu": last(r"LRA:\s*(-?\d+(?:\.\d+)?)\s*LU"),
+        "true_peak_dbtp": last(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS"),
+        "measurement_exit_code": result.returncode
+    }
+
+
+def build_studio_session(tracks, work):
+    root = Path(work) / "pack" / "STEM-Studio-Session"
+    report_dir = root / "Quality-Control"
+    vocal_dir = root / "Vocal-Arrangements"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    vocal_dir.mkdir(parents=True, exist_ok=True)
+
+    assets = []
+    for track in tracks:
+        details = probe(track)
+        details["filename_role_hint"] = (
+            "vocal" if VOCAL_HINTS.search(track.stem) else "unclassified"
+        )
+        if details["readable"]:
+            try:
+                details["loudness"] = loudness_probe(track)
+            except Exception as exc:
+                details["loudness_error"] = str(exc)[:240]
+        assets.append(details)
+
+    vocals = [Path(t) for t in tracks if VOCAL_HINTS.search(Path(t).stem)]
+    backing = [p for p in vocals if BACKING_HINTS.search(p.stem)]
+    choir_output = None
+    choir_note = "No vocal assets were confidently identified by filename. Rename vocal files with lead/vox/chorus/choir/backing/harmony labels and rerun."
+    if vocals:
+        # The composite intentionally preserves the supplied file start positions.
+        # It does not guess offsets, tempo, tuning, phase alignment or performance edits.
+        inputs = []
+        for vocal in vocals:
+            inputs += ["-i", str(vocal)]
+        mix = "amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95".format(len(vocals))
+        output = vocal_dir / "choir-composite-all-vocals.wav"
+        command = ["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
+                   "-filter_complex", mix, "-ar", "48000", "-ac", "2",
+                   "-c:a", "pcm_s24le", str(output)]
+        run(command, timeout=1800)
+        if not output.is_file() or output.stat().st_size <= 44:
+            raise RuntimeError("Vocal composite was not created or is empty.")
+        choir_output = str(output.relative_to(Path(work) / "pack"))
+        choir_note = (
+            "Composite built from all filename-identified vocal files. "
+            "Source start times were retained; no automatic alignment, tuning, phase correction, "
+            "lead/backing isolation or creative harmony generation was performed. "
+            "Review timing, polarity, phase, pitch and balance before use."
+        )
+        if backing:
+            choir_note += " Backing/chorus/harmony candidates: " + ", ".join(p.name for p in backing)
+
+    holds = [
+        "Human critical listening on headphones and calibrated monitors",
+        "Check vocal timing, phase, polarity, tuning, bleed and intelligibility",
+        "Check edits, clicks, pops, noise, breaths and unwanted silence",
+        "Check mono compatibility and stereo translation",
+        "Compare against the supplied reference mix at matched loudness",
+        "Approve artistic balance, arrangement, effects and automation",
+        "Run final mix/master measurement and listen to the rendered file end-to-end",
+        "Engineer sign-off and delivery-format verification"
+    ]
+    report = {
+        "schema_version": "1.0",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "workflow": "studio-session-ingest-and-qc",
+        "asset_count": len(assets),
+        "assets": assets,
+        "vocal_assets": [p.name for p in vocals],
+        "backing_vocal_candidates": [p.name for p in backing],
+        "choir_composite": choir_output,
+        "choir_composite_note": choir_note,
+        "quality_gate": {
+            "status": "HOLD_FOR_ENGINEER_REVIEW",
+            "automatic_checks_complete": True,
+            "human_signoff_required": True,
+            "blocking_checks": holds,
+            "release_ready": False
+        },
+        "limitations": [
+            "Filename-based vocal classification is a hint, not source recognition.",
+            "The choir composite is a sum of supplied vocals, not newly performed singers.",
+            "A composite can contain phase cancellation, timing errors, clipping or masking; it must be auditioned.",
+            "A technical report cannot certify artistic quality or guarantee international release acceptance."
+        ]
+    }
+    report_path = report_dir / "studio-session-report.json"
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    summary = [
+        "STEM STUDIO SESSION REPORT",
+        f"Assets inspected: {len(assets)}",
+        f"Vocal files identified: {len(vocals)}",
+        f"Backing/chorus candidates: {len(backing)}",
+        f"Choir composite: {choir_output or 'not created'}",
+        "FINAL GATE: HOLD FOR ENGINEER REVIEW",
+        "",
+        "Automatic analysis is not a substitute for critical listening or engineer sign-off.",
+        "",
+        "REQUIRED HUMAN CHECKS:",
+        *[f"- {item}" for item in holds],
+        "",
+        "ASSETS:"
+    ]
+    summary.extend(
+        f"- {a['file']} | {a['duration_seconds']} s | {a['sample_rate_hz']} Hz | {a['channels']} ch | readable={a['readable']}"
+        for a in assets
+    )
+    (report_dir / "studio-session-report.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    return report
