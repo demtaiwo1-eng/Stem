@@ -122,6 +122,8 @@ const publicJob = job => ({
   createdAt: job.created_at,
   outputFormat: job.output_format,
   results: job.status === 'completed' ? job.result_manifest?.files || [] : [],
+  studioAssets: job.status === 'completed' ? job.result_manifest?.studioAssets || [] : [],
+  studioReport: job.status === 'completed' ? job.result_manifest?.studioReport || null : null,
   downloadUrl: job.status === 'completed' ? '/api/jobs/' + job.id + '/download' : null,
   processor: job.processor || 'legacy'
 });
@@ -283,7 +285,10 @@ async function persistResultArchive(job, archivePath, processorName) {
   await fs.promises.mkdir(workDir, { recursive: true });
   try {
     const directory = await unzipper.Open.file(archivePath);
-    const entries = directory.files.filter(entry => entry.type === 'File' && AUDIO_EXTENSIONS.has(path.extname(entry.path).toLowerCase()));
+    const isStemEntry = entry => /_(vocals|drums|bass|guitar|piano|other)\.(wav|mp3)$/i.test(entry.path);
+    const entries = directory.files.filter(entry => entry.type === 'File' && AUDIO_EXTENSIONS.has(path.extname(entry.path).toLowerCase()) && isStemEntry(entry));
+    const extraAudioEntries = directory.files.filter(entry => entry.type === 'File' && AUDIO_EXTENSIONS.has(path.extname(entry.path).toLowerCase()) && !isStemEntry(entry));
+    const reportEntry = directory.files.find(entry => entry.type === 'File' && /(^|\/)studio-session-report\.json$/i.test(entry.path));
     if (!entries.length || entries.length > 120) throw new Error('The result archive has no valid stems or contains too many files.');
     const archiveKey = 'results/' + job.id + '/stem-results.zip';
     await uploadFile(archiveKey, archivePath, 'application/zip');
@@ -323,9 +328,32 @@ async function persistResultArchive(job, archivePath, processorName) {
     const files = await Promise.all(manifestFiles.map(async file => ({
       ...file, downloadUrl: await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey }), { expiresIn: 60 * 60 })
     })));
+    let studioReport = null;
+    if (reportEntry) {
+      const reportPath = path.join(workDir, "studio-session-report.json");
+      await pipeline(reportEntry.stream(), fs.createWriteStream(reportPath));
+      try { studioReport = JSON.parse(await fs.promises.readFile(reportPath, "utf8")); }
+      catch (error) { throw new Error("The studio-session QC report is malformed: " + error.message); }
+    }
+    const studioAssets = [];
+    for (let index = 0; index < extraAudioEntries.length; index += 1) {
+      const entry = extraAudioEntries[index];
+      const safeParts = entry.path.split('/').filter(part => part && part !== '.' && part !== '..').map(safeName);
+      const relativeName = safeParts.join('/');
+      const localPath = path.join(workDir, "studio-" + String(index).padStart(3, "0") + "-" + safeName(path.basename(relativeName)));
+      await pipeline(entry.stream(), fs.createWriteStream(localPath));
+      const objectKey = "results/" + job.id + "/" + relativeName;
+      const contentType = path.extname(relativeName).toLowerCase() === ".mp3" ? "audio/mpeg" : "audio/wav";
+      await uploadFile(objectKey, localPath, contentType);
+      const stat = await fs.promises.stat(localPath);
+      studioAssets.push({
+        fileName: relativeName, objectKey, sizeBytes: stat.size, contentType,
+        downloadUrl: await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: objectKey }), { expiresIn: 60 * 60 })
+      });
+    }
     await updateJob(job.id, {
       status: 'completed', progress: 100, message: 'Your stems are ready. Processed with open-source Demucs on a GitHub-hosted CPU runner.',
-      result_key: archiveKey, result_manifest: { model: job.model || MODEL, processor: processorName, outputFormat: job.output_format || 'wav', files }, completed_at: new Date()
+      result_key: archiveKey, result_manifest: { model: job.model || MODEL, processor: processorName, outputFormat: job.output_format || 'wav', files, studioAssets, studioReport }, completed_at: new Date()
     });
     return files.length;
   } finally {

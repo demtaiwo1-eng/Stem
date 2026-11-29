@@ -12,6 +12,8 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
+from studio_session import build_studio_session, write_mixdown_handoff
+
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = os.environ["STEM_WORKER_TOKEN"]
 POLL_SECONDS = int(os.getenv("STEM_POLL_SECONDS", "8"))
@@ -19,6 +21,8 @@ MODEL_DEFAULT = os.getenv("STEM_MODEL", "htdemucs_6s")
 MAX_TRACKS = int(os.getenv("STEM_MAX_TRACKS", "20"))
 MAX_UNPACKED_BYTES = int(os.getenv("STEM_MAX_UNPACKED_BYTES", str(1024 * 1024 * 1024)))
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
+SESSION_ASSET_EXTENSIONS = {".mid", ".midi", ".txt", ".pdf", ".json", ".xml", ".csv", ".als", ".flp", ".rpp", ".ptx", ".song", ".cpr", ".nfo", ".md"}
+MAX_SESSION_FILES = int(os.getenv("STEM_MAX_SESSION_FILES", "250"))
 STEMS = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 SESSION = requests.Session()
 SESSION.headers.update({"Authorization": f"Bearer {TOKEN}", "User-Agent": "STEM-GitHub-Actions-Worker/1.0"})
@@ -50,32 +54,53 @@ def download_input(job, target):
 
 def extract_tracks(source, job, work):
     tracks = []
+    session_assets = work / "session-assets"
+    session_assets.mkdir(parents=True, exist_ok=True)
     if job.get("sourceType") != "zip" and source.suffix.lower() != ".zip":
         if source.suffix.lower() not in AUDIO_EXTENSIONS:
             raise ValueError("Unsupported audio format.")
         return [source]
     total = 0
+    file_count = 0
     with zipfile.ZipFile(source) as archive:
         for info in archive.infolist():
             if info.is_dir():
                 continue
             relative = PurePosixPath(info.filename)
             if relative.is_absolute() or ".." in relative.parts:
-                continue
-            if relative.suffix.lower() not in AUDIO_EXTENSIONS:
-                continue
+                raise ValueError(f"Unsafe ZIP path rejected: {info.filename[:120]}")
+            file_count += 1
+            if file_count > MAX_SESSION_FILES:
+                raise ValueError(f"ZIP contains more than {MAX_SESSION_FILES} files.")
             total += info.file_size
             if total > MAX_UNPACKED_BYTES:
                 raise ValueError("ZIP exceeds the free worker's unpacked-size limit.")
-            if len(tracks) >= MAX_TRACKS:
-                raise ValueError(f"ZIP contains more than {MAX_TRACKS} audio tracks.")
-            target = work / "inputs" / (f"{len(tracks):03d}-" + safe_track_name(relative.name) + relative.suffix.lower())
+            extension = relative.suffix.lower()
+            if extension not in AUDIO_EXTENSIONS and extension not in SESSION_ASSET_EXTENSIONS:
+                continue
+            if extension in AUDIO_EXTENSIONS:
+                if len(tracks) >= MAX_TRACKS:
+                    raise ValueError(f"ZIP contains more than {MAX_TRACKS} audio tracks.")
+                target = work / "inputs" / (f"{len(tracks):03d}-" + safe_track_name(relative.name) + extension)
+            else:
+                safe_parts = [safe_track_name(part) for part in relative.parts[:-1]]
+                target = session_assets.joinpath(*safe_parts, safe_track_name(relative.name) + extension)
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(info) as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst, length=1024 * 1024)
-            tracks.append(target)
+            if extension in AUDIO_EXTENSIONS:
+                tracks.append(target)
     if not tracks:
         raise ValueError("ZIP contains no supported audio tracks.")
+    retained = [p for p in session_assets.rglob("*") if p.is_file()]
+    if retained:
+        destination = work / "pack" / "STEM-Studio-Session" / "Source-Session-Assets"
+        destination.mkdir(parents=True, exist_ok=True)
+        for asset in retained:
+            target = destination / asset.relative_to(session_assets)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(asset, target)
+    log.info("ZIP session retained %s source project/document assets.", len(retained))
     return tracks
 
 
@@ -167,6 +192,12 @@ def handle_job(job):
         download_input(job, source)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 15, "message": "Audio downloaded. Preparing tracks for CPU separation."})
         tracks = extract_tracks(source, job, work)
+        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 18, "message": "Inspecting session assets, vocal roles and engineering risks."})
+        studio_report = build_studio_session(tracks, work)
+        log.info("Studio inspection complete: %s assets; %s processable; %s vocal candidates; gate=%s", studio_report["asset_count"], studio_report["processable_asset_count"], len(studio_report["vocal_assets"]), studio_report["quality_gate"]["status"])
+        tracks = [track for track, asset in zip(tracks, studio_report["assets"]) if asset["readable"]]
+        if not tracks:
+            raise RuntimeError("No readable audio tracks were found. See the studio-session QC report in the job logs.")
         output_dir = work / "demucs-output"
         output_dir.mkdir()
         model = job.get("model") or MODEL_DEFAULT
@@ -175,7 +206,8 @@ def handle_job(job):
             progress = 20 + int((index - 1) / max(1, len(tracks)) * 55)
             api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": progress, "message": f"Separating track {index} of {len(tracks)} with CPU Demucs."})
             process_track(track, output_dir, model, output_format, work, index, len(tracks))
-        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. Packaging the stems."})
+        write_mixdown_handoff(tracks, work, model, output_format)
+        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
         archive_path = make_archive(work)
         with archive_path.open("rb") as stream:
             response = SESSION.post(

@@ -77,3 +77,12 @@ The health endpoint reports whether the worker token is configured and whether a
 - **Uploads are accepted but remain queued:** check that GitHub Actions is enabled and the latest five-minute scheduled workflow ran successfully. GitHub may occasionally delay scheduled workflows.
 - **A job fails:** inspect the workflow logs. Large files and long tracks may exceed the free runner's time or memory limits.
 - **Do not enable Google Cloud billing or create a Compute Engine VM for this setup.**
+
+
+## Pro studio-session preparation
+
+ZIP uploads now run an additional session-inspection stage before Demucs separation. The worker retains supported DAW reference files (MIDI, PDF, text, JSON/XML/CSV and common project formats), inventories audio with ffprobe, and measures EBU R128 loudness/true-peak diagnostics with ffmpeg. Unsafe paths, excessive archive sizes and excessive file counts are rejected.
+
+When source audio filenames identify vocal content (for example `Lead_Vocal.wav`, `Backing_Vox.wav`, `Choir_Harmony.wav`), the worker creates `STEM-Studio-Session/Vocal-Arrangements/choir-composite-all-vocals.wav` and, when backing/chorus/harmony takes are identified, `chorus-backing-composite.wav`. This is a composite of supplied takes, not newly generated singers or harmonies. It preserves the files' current start positions and does not perform time alignment, pitch correction, tuning, phase correction or creative arrangement. The composite must be auditioned and corrected in a DAW before it is used.
+
+The result pack also includes `Quality-Control/studio-session-report.json` and `studio-session-report.txt`. The report status is always `HOLD_FOR_ENGINEER_REVIEW`; processing success is not final mix approval. Read the root [studio workflow](../docs/PRO_STUDIO_SESSION_WORKFLOW.md) for the required human quality gate.
