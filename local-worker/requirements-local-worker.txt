@@ -1,0 +1,2 @@
+demucs==4.0.1
+imageio-ffmpeg==0.6.0
