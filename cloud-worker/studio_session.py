@@ -65,9 +65,12 @@ def build_studio_session(tracks, work):
 
     assets = []
     for track in tracks:
-        details = probe(track)
+        try:
+            details = probe(track)
+        except Exception as exc:
+            details = {"file": Path(track).name, "duration_seconds": 0, "size_bytes": Path(track).stat().st_size, "codec": None, "sample_rate_hz": 0, "channels": 0, "bits_per_sample": 0, "readable": False, "inspection_error": str(exc)[:240]}
         details["filename_role_hint"] = (
-            "vocal" if VOCAL_HINTS.search(track.stem) else "unclassified"
+            "vocal" if VOCAL_HINTS.search(Path(track).stem) else "unclassified"
         )
         if details["readable"]:
             try:
@@ -119,6 +122,7 @@ def build_studio_session(tracks, work):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "workflow": "studio-session-ingest-and-qc",
         "asset_count": len(assets),
+        "processable_asset_count": sum(1 for item in assets if item["readable"]),
         "assets": assets,
         "vocal_assets": [p.name for p in vocals],
         "backing_vocal_candidates": [p.name for p in backing],
@@ -129,7 +133,8 @@ def build_studio_session(tracks, work):
             "automatic_checks_complete": True,
             "human_signoff_required": True,
             "blocking_checks": holds,
-            "release_ready": False
+            "release_ready": False,
+            "failed_asset_count": sum(1 for item in assets if not item["readable"])
         },
         "limitations": [
             "Filename-based vocal classification is a hint, not source recognition.",
