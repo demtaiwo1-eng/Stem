@@ -42,3 +42,6 @@ Do not hard-code a single LUFS target as universal. Loudness and true-peak deliv
 ## Honest capability boundary
 
 STEM is an engineering assistant and session-preparation workbench, not a substitute for an experienced mix/master engineer or a treated monitoring environment. AI source separation can create bleed and artifacts. No software can guarantee a faultless or universally accepted international release from arbitrary source files. The release gate must remain blocked until human review and delivery-spec verification are complete.
+
+
+The pack includes `mixdown-handoff.json` and `mixdown-handoff.csv` for DAW import, plus `Quality-Control/rework-queue.json`. The web console displays the rework queue and provides links to the choir/chorus composites. This is not a finished stereo mix or mastered release.
