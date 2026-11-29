@@ -283,7 +283,7 @@ async function persistResultArchive(job, archivePath, processorName) {
   await fs.promises.mkdir(workDir, { recursive: true });
   try {
     const directory = await unzipper.Open.file(archivePath);
-    const entries = directory.files.filter(entry => entry.type === 'File' && AUDIO_EXTENSIONS.has(path.extname(entry.path).toLowerCase()) && /_(vocals|drums|bass|guitar|piano|other)\\.(wav|mp3)$/i.test(entry.path));
+    const entries = directory.files.filter(entry => entry.type === 'File' && AUDIO_EXTENSIONS.has(path.extname(entry.path).toLowerCase()) && /_(vocals|drums|bass|guitar|piano|other)\.(wav|mp3)$/i.test(entry.path));
     if (!entries.length || entries.length > 120) throw new Error('The result archive has no valid stems or contains too many files.');
     const archiveKey = 'results/' + job.id + '/stem-results.zip';
     await uploadFile(archiveKey, archivePath, 'application/zip');
