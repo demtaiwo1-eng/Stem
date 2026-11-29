@@ -8,7 +8,7 @@ if errorlevel 1 goto failed
 call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 if errorlevel 1 goto failed
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-local-worker.txt
 if errorlevel 1 goto failed
 python stem_worker.py
 if errorlevel 1 goto failed
