@@ -19,7 +19,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Set up Python\n        uses: actions/setup-python@v5\n        with:\n          python-version: "3.11"\n      - name: Install production dependencies
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install production dependencies
         run: npm install --omit=dev
       - name: Check server and browser JavaScript syntax
         run: npm run check
+      - name: Check audio worker Python syntax
+        run: python -m py_compile worker.py cloud-worker/app.py cloud-worker/studio_session.py
