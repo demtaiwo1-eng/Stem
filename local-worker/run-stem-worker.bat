@@ -8,6 +8,9 @@ if errorlevel 1 goto failed
 call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 if errorlevel 1 goto failed
+echo Installing CPU-only PyTorch so no NVIDIA/CUDA GPU is required...
+python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+if errorlevel 1 goto failed
 python -m pip install -r requirements-local-worker.txt
 if errorlevel 1 goto failed
 python stem_worker.py

@@ -44,15 +44,13 @@ def choose(files):
         if v.isdigit() and 1<=int(v)<=len(files): return files[int(v)-1]
 
 def inspect(path,exe):
-    probe=str(Path(exe).with_name("ffprobe"+Path(exe).suffix)); duration=None
-    if Path(probe).exists():
-        r=subprocess.run([probe,"-v","error","-show_entries","format=duration","-of","csv=p=0",str(path)],capture_output=True,text=True)
-        try: duration=float(r.stdout.strip())
-        except Exception: pass
     r=subprocess.run([exe,"-hide_banner","-i",str(path),"-af","volumedetect","-f","null","-"],capture_output=True,text=True)
-    peak=re.search(r"max_volume:\s*(-?inf|[-+]?\d+(?:\.\d+)?)\s*dB",r.stderr or "")
-    mean=re.search(r"mean_volume:\s*(-?inf|[-+]?\d+(?:\.\d+)?)\s*dB",r.stderr or "")
-    return {"file":path.name,"duration_seconds":duration,"max_sample_level_dbfs":peak.group(1) if peak else None,
+    out=r.stderr or ""
+    duration=re.search(r"Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)",out)
+    seconds=(int(duration.group(1))*3600+int(duration.group(2))*60+float(duration.group(3))) if duration else None
+    peak=re.search(r"max_volume:\s*(-?inf|[-+]?\d+(?:\.\d+)?)\s*dB",out)
+    mean=re.search(r"mean_volume:\s*(-?inf|[-+]?\d+(?:\.\d+)?)\s*dB",out)
+    return {"file":path.name,"duration_seconds":seconds,"max_sample_level_dbfs":peak.group(1) if peak else None,
             "mean_level_dbfs":mean.group(1) if mean else None,"analysis_ok":r.returncode==0}
 
 def main():
