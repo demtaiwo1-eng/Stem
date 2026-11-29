@@ -79,7 +79,8 @@ def build_studio_session(tracks, work):
                 details["loudness_error"] = str(exc)[:240]
         assets.append(details)
 
-    vocals = [Path(t) for t in tracks if VOCAL_HINTS.search(Path(t).stem)]
+    readable_names = {item['file'] for item in assets if item['readable']}
+    vocals = [Path(t) for t in tracks if Path(t).name in readable_names and VOCAL_HINTS.search(Path(t).stem)]
     backing = [p for p in vocals if BACKING_HINTS.search(p.stem)]
     choir_output = None
     choir_note = "No vocal assets were confidently identified by filename. Rename vocal files with lead/vox/chorus/choir/backing/harmony labels and rerun."
