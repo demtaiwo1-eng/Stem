@@ -1,0 +1,82 @@
+name: Import SwissTransfer audio
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-swisstransfer-audio.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: swisstransfer-audio-import
+  cancel-in-progress: false
+
+jobs:
+  import-audio:
+    name: Download original audio and commit to main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out main with write access
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download original files from SwissTransfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public/audio/originals
+          npx --yes swish-dl@latest "https://www.swisstransfer.com/dl/01a2266f-b7f2-774b-b0ed-1b8634a2aaa0" --output public/audio/originals --no-resume
+          echo "Downloaded files:"
+          find public/audio/originals -maxdepth 1 -type f -printf '%f (%s bytes)\n'
+          test "$(find public/audio/originals -maxdepth 1 -type f | wc -l)" -gt 0
+          # GitHub rejects individual regular Git files at 100 MiB.
+          while IFS= read -r -d '' file; do
+            size=$(stat -c%s "$file")
+            if [ "$size" -ge 104857600 ]; then
+              echo "::error::$(basename "$file") is ${size} bytes; regular Git files must be below 100 MiB."
+              exit 1
+            fi
+            if [ "$size" -eq 0 ]; then
+              echo "::error::$(basename "$file") is empty."
+              exit 1
+            fi
+          done < <(find public/audio/originals -maxdepth 1 -type f -print0)
+
+      - name: Record SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd public/audio/originals
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Commit audio files to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/audio/originals
+          if git diff --cached --quiet; then
+            echo "No new audio files to commit."
+            exit 0
+          fi
+          git commit -m "Add original SwissTransfer audio files"
+          git push origin HEAD:main
+
+      - name: Confirm committed audio files
+        shell: bash
+        run: |
+          git ls-tree -r --long HEAD public/audio/originals
