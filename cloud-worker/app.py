@@ -12,6 +12,8 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
+from studio_session import build_studio_session
+
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = os.environ["STEM_WORKER_TOKEN"]
 POLL_SECONDS = int(os.getenv("STEM_POLL_SECONDS", "8"))
@@ -167,6 +169,9 @@ def handle_job(job):
         download_input(job, source)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 15, "message": "Audio downloaded. Preparing tracks for CPU separation."})
         tracks = extract_tracks(source, job, work)
+        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 18, "message": "Inspecting session assets, vocal roles and engineering risks."})
+        studio_report = build_studio_session(tracks, work)
+        log.info("Studio inspection complete: %s assets; %s vocal candidates; gate=%s", studio_report["asset_count"], len(studio_report["vocal_assets"]), studio_report["quality_gate"]["status"])
         output_dir = work / "demucs-output"
         output_dir.mkdir()
         model = job.get("model") or MODEL_DEFAULT
