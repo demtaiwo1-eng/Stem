@@ -101,6 +101,7 @@ def build_studio_session(tracks, work):
     vocals = [Path(t) for t in tracks if Path(t).name in readable_names and VOCAL_HINTS.search(Path(t).stem)]
     backing = [p for p in vocals if BACKING_HINTS.search(p.stem)]
     choir_output = None
+    chorus_output = None
     choir_note = "No vocal assets were confidently identified by filename. Rename vocal files with lead/vox/chorus/choir/backing/harmony labels and rerun."
     if vocals:
         # The composite intentionally preserves the supplied file start positions.
@@ -125,6 +126,17 @@ def build_studio_session(tracks, work):
         )
         if backing:
             choir_note += " Backing/chorus/harmony candidates: " + ", ".join(p.name for p in backing)
+            backing_inputs = []
+            for vocal in backing:
+                backing_inputs += ["-i", str(vocal)]
+            backing_mix = "amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95".format(len(backing))
+            chorus_file = vocal_dir / "chorus-backing-composite.wav"
+            run(["ffmpeg", "-nostdin", "-y", "-v", "error", *backing_inputs,
+                 "-filter_complex", backing_mix, "-ar", "48000", "-ac", "2",
+                 "-c:a", "pcm_s24le", str(chorus_file)], timeout=1800)
+            if not chorus_file.is_file() or chorus_file.stat().st_size <= 44:
+                raise RuntimeError("Backing-vocal chorus composite was not created or is empty.")
+            chorus_output = str(chorus_file.relative_to(Path(work) / "pack"))
 
     holds = [
         "Human critical listening on headphones and calibrated monitors",
@@ -147,6 +159,7 @@ def build_studio_session(tracks, work):
         "vocal_assets": [p.name for p in vocals],
         "backing_vocal_candidates": [p.name for p in backing],
         "choir_composite": choir_output,
+        "chorus_backing_composite": chorus_output,
         "choir_composite_note": choir_note,
         "quality_gate": {
             "status": "HOLD_FOR_ENGINEER_REVIEW",
