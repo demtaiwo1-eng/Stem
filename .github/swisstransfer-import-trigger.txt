@@ -1,0 +1,1 @@
+One-time trigger for the SwissTransfer audio import workflow. The workflow downloads the transfer and commits the original files to public/audio/originals/.
