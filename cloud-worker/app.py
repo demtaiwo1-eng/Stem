@@ -97,7 +97,9 @@ def extract_tracks(source, job, work):
         destination = work / "pack" / "STEM-Studio-Session" / "Source-Session-Assets"
         destination.mkdir(parents=True, exist_ok=True)
         for asset in retained:
-            target = destination / asset.relative_to(session_assets)\n            target.parent.mkdir(parents=True, exist_ok=True)\n            shutil.copy2(asset, target)
+            target = destination / asset.relative_to(session_assets)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(asset, target)
     log.info("ZIP session retained %s source project/document assets.", len(retained))
     return tracks
 
