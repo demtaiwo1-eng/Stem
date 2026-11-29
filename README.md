@@ -85,3 +85,6 @@ The result archive includes:
 The browser engineering console exposes the processing stages and keeps the final gate on hold. Human critical listening, phase/timing checks, reference comparison, final render verification and engineer sign-off are mandatory. See [PRO_STUDIO_SESSION_WORKFLOW.md](docs/PRO_STUDIO_SESSION_WORKFLOW.md).
 
 **Important:** Automated checks cannot guarantee a faultless or universally accepted international master. STEM does not claim a mix is release-ready merely because processing completed.
+
+
+The package also contains `STEM-Studio-Session/mixdown-handoff.json` and `mixdown-handoff.csv`, which list each generated stem and provide a DAW import checklist. This is a mixdown handoff, not an automatically mixed or mastered stereo master. The QC rework queue is shown in the browser console and included as `Quality-Control/rework-queue.json`.
