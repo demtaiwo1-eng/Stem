@@ -1,0 +1,131 @@
+name: Import SwissTransfer files to Stem
+
+on:
+  workflow_dispatch:
+    inputs:
+      transfer_url:
+        description: "SwissTransfer link (the /d/ link)"
+        required: true
+        type: string
+      transfer_password:
+        description: "Password only if the transfer is protected"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download every file from SwissTransfer
+        env:
+          TRANSFER_URL: ${{ inputs.transfer_url }}
+          TRANSFER_PASSWORD: ${{ inputs.transfer_password }}
+        run: |
+          python -m pip install --quiet requests
+          python <<'PY'
+          import os, re, base64, pathlib, requests
+          from urllib.parse import urlparse
+
+          raw = os.environ["TRANSFER_URL"].strip()
+          parsed = urlparse(raw)
+          if parsed.scheme != "https" or parsed.netloc.lower() not in ("www.swisstransfer.com", "swisstransfer.com"):
+              raise SystemExit("Enter the official https://www.swisstransfer.com/d/... link.")
+          transfer_id = parsed.path.rstrip("/").split("/")[-1]
+          if not re.fullmatch(r"[A-Za-z0-9-]{8,100}", transfer_id):
+              raise SystemExit("The SwissTransfer link ID is invalid.")
+
+          password = os.environ.get("TRANSFER_PASSWORD", "")
+          headers = {
+              "User-Agent": "swisstransfer-webext/1.0",
+              "Cookie": "webext=1",
+              "Referer": "swish/1.0.2",
+              "Accept": "application/json",
+          }
+          if password:
+              headers["Authorization"] = base64.b64encode(password.encode()).decode()
+
+          s = requests.Session()
+          info_response = s.get(
+              f"https://www.swisstransfer.com/api/links/{transfer_id}",
+              headers=headers, timeout=60
+          )
+          info_response.raise_for_status()
+          info = info_response.json().get("data", {})
+          if info.get("message") == "Transfer need a password":
+              raise SystemExit("This transfer requires a password. Enter it in the workflow input.")
+          if info.get("message") == "The password is wrong":
+              raise SystemExit("SwissTransfer rejected the password.")
+          if info.get("message") == "All file are not finish to virus check":
+              raise SystemExit("SwissTransfer is still scanning the files. Run this workflow again shortly.")
+
+          container = info.get("container") or {}
+          files = container.get("files") or []
+          host = info.get("downloadHost")
+          link_uuid = info.get("linkUUID")
+          container_uuid = container.get("UUID")
+          if not files or not host or not link_uuid or not container_uuid:
+              raise SystemExit("SwissTransfer did not return complete file metadata.")
+
+          out = pathlib.Path("release-assets")
+          out.mkdir(exist_ok=True)
+          total = 0
+          for item in files:
+              file_id = item["UUID"]
+              original = pathlib.Path(item.get("fileName") or f"audio-{file_id}").name
+              safe = re.sub(r"[^A-Za-z0-9._ -]", "_", original).strip(" .") or f"file-{file_id}"
+              size = int(item.get("fileSizeInBytes") or 0)
+              if size <= 0:
+                  raise SystemExit(f"Invalid size for {safe}")
+              total += size
+              if size >= 100 * 1024 * 1024:
+                  raise SystemExit(f"{safe} is over GitHub's 100 MiB per-file Git limit.")
+              url = f"https://{host}/api/download/{link_uuid}/{file_id}"
+              if password:
+                  token_response = s.post(
+                      "https://www.swisstransfer.com/api/generateDownloadToken",
+                      headers=headers,
+                      json={"password": password, "containerUUID": container_uuid, "fileUUID": file_id},
+                      timeout=60
+                  )
+                  token_response.raise_for_status()
+                  token = token_response.json()
+                  if isinstance(token, str):
+                      url += "?token=" + requests.utils.quote(token, safe="")
+                  else:
+                      raise SystemExit("Could not obtain SwissTransfer download token.")
+
+              target = out / safe
+              print(f"Downloading {safe} ({size} bytes)")
+              with s.get(url, headers=headers, stream=True, timeout=(30, 300)) as r:
+                  r.raise_for_status()
+                  written = 0
+                  with target.open("wb") as f:
+                      for chunk in r.iter_content(1024 * 1024):
+                          if chunk:
+                              f.write(chunk)
+                              written += len(chunk)
+              if written != size:
+                  raise SystemExit(f"Size check failed for {safe}: expected {size}, received {written}")
+              print(f"Verified {safe}: {written} bytes")
+
+          print(f"Downloaded and verified {len(files)} file(s), {total} bytes total.")
+          PY
+
+      - name: Publish files as a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: swisstransfer-${{ github.run_id }}
+          name: SwissTransfer import ${{ github.run_id }}
+          body: "Files imported from the supplied SwissTransfer transfer. Assets are picked up by the Stem audio release importer."
+          files: release-assets/*
+          draft: false
+          prerelease: false
+          make_latest: false
