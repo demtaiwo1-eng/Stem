@@ -486,7 +486,7 @@ app.get('/api/jobs/:id/studio-assets/:index', asyncRoute(async (req, res) => {
   const key = String(file.objectKey || '');
   if (!key.startsWith('results/' + req.params.id + '/')) return res.status(404).json({ error: 'Studio asset not found.' });
   const range = String(req.get('range') || '');
-  if (range && !/^bytes=\\d*-\\d*$/.test(range)) return res.status(416).end();
+  if (range && !/^bytes=\d*-\d*$/.test(range)) return res.status(416).end();
   const object = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key, ...(range ? { Range: range } : {}) }));
   const fileName = safeName(path.basename(file.fileName || 'studio-vocal.wav'));
   res.status(range ? 206 : 200);
@@ -509,7 +509,7 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
 
   const archiveName = 'STEM-' + safeName(job.original_name).replace(/\\.[^.]+$/, '') + '-stems.zip';
   const range = String(req.get('range') || '');
-  if (range && !/^bytes=\\d*-\\d*$/.test(range)) return res.status(416).end();
+  if (range && !/^bytes=\d*-\d*$/.test(range)) return res.status(416).end();
 
   // Prefer the complete ZIP produced and uploaded by the worker. It was built
   // with Python's ZIP writer, avoiding a long re-archive operation per download.
