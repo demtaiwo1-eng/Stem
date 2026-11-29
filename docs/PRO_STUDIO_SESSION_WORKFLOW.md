@@ -16,7 +16,7 @@ The worker currently processes up to 20 audio tracks and 250 archive files, with
 3. Measure EBU R128 integrated loudness, loudness range and true peak where ffmpeg can report them.
 4. Use Demucs to estimate six broad stems for each supplied audio file.
 5. Identify likely vocal files from filename hints.
-6. Create `Vocal-Arrangements/choir-composite-all-vocals.wav` by summing all identified vocal files at their supplied start positions, with a conservative output limiter.
+6. Create `Vocal-Arrangements/choir-composite-all-vocals.wav` from all identified vocals and, when backing takes are identified, `chorus-backing-composite.wav` from the backing/chorus/harmony subset. Both retain supplied start positions and use a conservative output limiter.
 7. Package the QC JSON and text reports with the stems and retained project references.
 
 ## Choir composite: important limits
