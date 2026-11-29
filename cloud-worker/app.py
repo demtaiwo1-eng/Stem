@@ -194,7 +194,10 @@ def handle_job(job):
         tracks = extract_tracks(source, job, work)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 18, "message": "Inspecting session assets, vocal roles and engineering risks."})
         studio_report = build_studio_session(tracks, work)
-        log.info("Studio inspection complete: %s assets; %s vocal candidates; gate=%s", studio_report["asset_count"], len(studio_report["vocal_assets"]), studio_report["quality_gate"]["status"])
+        log.info("Studio inspection complete: %s assets; %s processable; %s vocal candidates; gate=%s", studio_report["asset_count"], studio_report["processable_asset_count"], len(studio_report["vocal_assets"]), studio_report["quality_gate"]["status"])
+        tracks = [track for track, asset in zip(tracks, studio_report["assets"]) if asset["readable"]]
+        if not tracks:
+            raise RuntimeError("No readable audio tracks were found. See the studio-session QC report in the job logs.")
         output_dir = work / "demucs-output"
         output_dir.mkdir()
         model = job.get("model") or MODEL_DEFAULT
