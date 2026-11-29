@@ -228,6 +228,19 @@ def heartbeat_loop():
         time.sleep(30)
 
 
+def claim_next_job():
+    attempts = max(1, int(os.getenv("STEM_API_CLAIM_RETRIES", "5")))
+    for attempt in range(1, attempts + 1):
+        try:
+            return SESSION.get(API_BASE + "/api/worker/jobs/next", timeout=(15, 180))
+        except requests.RequestException:
+            log.exception("STEM API claim attempt %s/%s failed.", attempt, attempts)
+            if attempt == attempts:
+                return None
+            time.sleep(min(15 * attempt, 60))
+    return None
+
+
 def main():
     if not API_BASE.startswith("https://") and not API_BASE.startswith("http://127.0.0.1"):
         raise SystemExit("STEM_API_BASE must be an HTTPS URL.")
@@ -239,7 +252,10 @@ def main():
         log.info("STEM GitHub Actions CPU worker started in one-shot mode; model=%s threads=%s max_jobs=%s", MODEL_DEFAULT, torch.get_num_threads(), max_jobs)
         for _ in range(max_jobs):
             try:
-                response = SESSION.get(API_BASE + "/api/worker/jobs/next", timeout=60)
+                response = claim_next_job()
+                if response is None:
+                    log.warning("STEM API unavailable after retries; leaving queued jobs for the next scheduled run.")
+                    break
                 if response.status_code == 204:
                     log.info("No queued STEM jobs. Exiting successfully.")
                     break
@@ -264,7 +280,10 @@ def main():
     log.info("STEM GitHub Actions CPU worker started in continuous mode; model=%s threads=%s", MODEL_DEFAULT, torch.get_num_threads())
     while True:
         try:
-            response = SESSION.get(API_BASE + "/api/worker/jobs/next", timeout=60)
+            response = claim_next_job()
+            if response is None:
+                time.sleep(POLL_SECONDS)
+                continue
             if response.status_code == 204:
                 time.sleep(POLL_SECONDS)
                 continue
