@@ -74,7 +74,7 @@ Before public launch, add user authentication, per-user job authorization, uploa
 
 STEM now has a ZIP-session preparation and engineering-review workflow. A production ZIP can contain multiple audio tracks plus supported MIDI, text, PDF, XML/JSON/CSV and common DAW session reference files. The worker inventories audio, measures EBU R128 loudness/true-peak diagnostics, preserves supported project assets, and runs Demucs separation on the supplied audio tracks.
 
-When vocal files are clearly named (for example `Lead_Vocal.wav`, `Backing_Vox_1.wav`, `Choir_Harmony.wav`), STEM creates a `choir-composite-all-vocals.wav` reference by summing the identified vocal takes at their supplied start positions. This is a composite of the provided performances; it does not invent new singers or harmonies, or automatically tune, align or phase-correct takes. Review the composite before use.
+When vocal files are clearly named (for example `Lead_Vocal.wav`, `Backing_Vox_1.wav`, `Choir_Harmony.wav`), STEM creates a `choir-composite-all-vocals.wav` reference from all identified vocal takes and, when backing/chorus/harmony files are named, a separate `chorus-backing-composite.wav` reference. Both preserve supplied start positions. This is a composite of the provided performances; it does not invent new singers or harmonies, or automatically tune, align or phase-correct takes. Review the composite before use.
 
 The result archive includes:
 - six estimated stems for each audio source;
