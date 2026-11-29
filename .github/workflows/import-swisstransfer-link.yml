@@ -1,11 +1,16 @@
 name: Import SwissTransfer files to Stem
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-swisstransfer-link.yml"
   workflow_dispatch:
     inputs:
       transfer_url:
         description: "SwissTransfer link (the /d/ link)"
-        required: true
+        required: false
+        default: "https://www.swisstransfer.com/dl/01a2266f-b7f2-774b-b0ed-1b8634a2aaa0"
         type: string
       transfer_password:
         description: "Password only if the transfer is protected"
@@ -26,7 +31,7 @@ jobs:
 
       - name: Download every file from SwissTransfer
         env:
-          TRANSFER_URL: ${{ inputs.transfer_url }}
+          TRANSFER_URL: ${{ inputs.transfer_url || 'https://www.swisstransfer.com/dl/01a2266f-b7f2-774b-b0ed-1b8634a2aaa0' }}
           TRANSFER_PASSWORD: ${{ inputs.transfer_password }}
         run: |
           python -m pip install --quiet requests
