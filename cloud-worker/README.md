@@ -86,3 +86,6 @@ ZIP uploads now run an additional session-inspection stage before Demucs separat
 When source audio filenames identify vocal content (for example `Lead_Vocal.wav`, `Backing_Vox.wav`, `Choir_Harmony.wav`), the worker creates `STEM-Studio-Session/Vocal-Arrangements/choir-composite-all-vocals.wav` and, when backing/chorus/harmony takes are identified, `chorus-backing-composite.wav`. This is a composite of supplied takes, not newly generated singers or harmonies. It preserves the files' current start positions and does not perform time alignment, pitch correction, tuning, phase correction or creative arrangement. The composite must be auditioned and corrected in a DAW before it is used.
 
 The result pack also includes `Quality-Control/studio-session-report.json` and `studio-session-report.txt`. The report status is always `HOLD_FOR_ENGINEER_REVIEW`; processing success is not final mix approval. Read the root [studio workflow](../docs/PRO_STUDIO_SESSION_WORKFLOW.md) for the required human quality gate.
+
+
+A `STEM-Studio-Session/mixdown-handoff.json` and CSV list all generated stems for DAW import. The `Quality-Control/rework-queue.json` file records automatic warnings and suggested checks. These are handoff/review artifacts only; no final stereo mix or master is rendered.
