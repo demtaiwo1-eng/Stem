@@ -49,10 +49,12 @@ jobs:
 
           password = os.environ.get("TRANSFER_PASSWORD", "")
           headers = {
-              "User-Agent": "swisstransfer-webext/1.0",
-              "Cookie": "webext=1",
-              "Referer": "swish/1.0.2",
-              "Accept": "application/json",
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+              "Accept": "application/json, text/plain, */*",
+              "Accept-Language": "en-US,en;q=0.9",
+              "Referer": raw,
+              "Origin": "https://www.swisstransfer.com",
+              "Cache-Control": "no-cache",
           }
           if password:
               headers["Authorization"] = base64.b64encode(password.encode()).decode()
@@ -62,7 +64,9 @@ jobs:
               f"https://www.swisstransfer.com/api/links/{transfer_id}",
               headers=headers, timeout=60
           )
-          info_response.raise_for_status()
+          if info_response.status_code != 200:
+              print("SwissTransfer API response:", info_response.status_code, info_response.text[:2000], "final_url=", info_response.url)
+              info_response.raise_for_status()
           info = info_response.json().get("data", {})
           if info.get("message") == "Transfer need a password":
               raise SystemExit("This transfer requires a password. Enter it in the workflow input.")
