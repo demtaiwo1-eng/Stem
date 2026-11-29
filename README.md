@@ -68,3 +68,20 @@ Never commit credentials, signed URLs or API keys. The Neon bucket must remain p
 Demucs produces estimates, not original multitrack recordings. Bleed and artifacts are possible. The six broad outputs are vocals, drums, bass, guitar, piano and other. The model does not guarantee separate lead/backing singers, ad-libs, individual drum pieces, every synth/string/brass part, or separate reverb and delay returns.
 
 Before public launch, add user authentication, per-user job authorization, upload quotas, retention and cleanup policies, rate limiting, and abuse protection. CORS is not authentication. Keep the Neon bucket private and all secrets on the server.
+
+
+## Pro studio session workflow
+
+STEM now has a ZIP-session preparation and engineering-review workflow. A production ZIP can contain multiple audio tracks plus supported MIDI, text, PDF, XML/JSON/CSV and common DAW session reference files. The worker inventories audio, measures EBU R128 loudness/true-peak diagnostics, preserves supported project assets, and runs Demucs separation on the supplied audio tracks.
+
+When vocal files are clearly named (for example `Lead_Vocal.wav`, `Backing_Vox_1.wav`, `Choir_Harmony.wav`), STEM creates a `choir-composite-all-vocals.wav` reference by summing the identified vocal takes at their supplied start positions. This is a composite of the provided performances; it does not invent new singers or harmonies, or automatically tune, align or phase-correct takes. Review the composite before use.
+
+The result archive includes:
+- six estimated stems for each audio source;
+- a vocal composite when vocal files are identified;
+- a JSON and text studio-session QC report;
+- retained supported session/project reference files.
+
+The browser engineering console exposes the processing stages and keeps the final gate on hold. Human critical listening, phase/timing checks, reference comparison, final render verification and engineer sign-off are mandatory. See [PRO_STUDIO_SESSION_WORKFLOW.md](docs/PRO_STUDIO_SESSION_WORKFLOW.md).
+
+**Important:** Automated checks cannot guarantee a faultless or universally accepted international master. STEM does not claim a mix is release-ready merely because processing completed.
