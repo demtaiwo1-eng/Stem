@@ -1,0 +1,95 @@
+name: Import audio from a download link
+
+on:
+  workflow_dispatch:
+    inputs:
+      download_url:
+        description: "Direct HTTPS download URL for the audio file (not a webpage)"
+        required: true
+        type: string
+      filename:
+        description: "Destination filename, including extension (e.g. My Song.wav)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-audio-from-link
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Download, verify, and publish audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and validate the audio file
+        env:
+          DOWNLOAD_URL: ${{ inputs.download_url }}
+          DEST_NAME: ${{ inputs.filename }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, re, sys, urllib.parse
+          url = os.environ["DOWNLOAD_URL"].strip()
+          name = os.environ["DEST_NAME"].strip()
+          parsed = urllib.parse.urlparse(url)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("The download link must be a valid HTTPS URL.")
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()'!-]{0,179}", name):
+              raise SystemExit("Filename contains unsupported characters. Use letters, numbers, spaces, dots, underscores, parentheses, apostrophes, or hyphens.")
+          if name in {".", ".."} or "/" in name or "\\" in name:
+              raise SystemExit("Filename must be a simple filename, not a path.")
+          ext = os.path.splitext(name)[1].lower()
+          if ext not in {".wav", ".mp3", ".m4a", ".aac", ".flac", ".aiff", ".aif", ".ogg", ".opus"}:
+              raise SystemExit("Unsupported audio extension. Use WAV, MP3, M4A, AAC, FLAC, AIFF, OGG, or OPUS.")
+          PY
+          mkdir -p public/audio/originals
+          curl --fail --location --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 600 \
+            --user-agent "Mozilla/5.0 (compatible; STEM-Audio-Importer/1.0)" \
+            --output "/tmp/${DEST_NAME}" "$DOWNLOAD_URL"
+          test -s "/tmp/${DEST_NAME}" || { echo "::error::The download returned an empty file."; exit 1; }
+          size=$(stat -c%s "/tmp/${DEST_NAME}")
+          if [ "$size" -ge 104857600 ]; then
+            echo "::error::File is $size bytes. The Git repository importer accepts files below 100 MiB."
+            exit 1
+          fi
+          mime=$(file --brief --mime-type "/tmp/${DEST_NAME}")
+          case "$mime" in
+            text/html|application/xhtml+xml)
+              echo "::error::The supplied URL returned a webpage, not the audio file. Supply the transfer provider's direct-download URL."
+              exit 1
+              ;;
+          esac
+          cp -- "/tmp/${DEST_NAME}" "public/audio/originals/${DEST_NAME}"
+          echo "Downloaded and validated: ${DEST_NAME} ($size bytes; $mime)"
+
+      - name: Create a published release for the existing import pipeline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEST_NAME: ${{ inputs.filename }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="link-upload-${RUN_ID}"
+          cp "public/audio/originals/${DEST_NAME}" "/tmp/${DEST_NAME}"
+          gh release create "$tag" "/tmp/${DEST_NAME}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "STEM audio upload ${RUN_ID}" \
+            --notes "Imported from a user-provided HTTPS download link through GitHub Actions."
+          echo "Published release: $tag"
+
+      - name: Report next steps
+        run: |
+          echo "The published release starts the existing import workflow."
+          echo "The Pages repository sync workflow will copy the asset on its next scheduled run."
