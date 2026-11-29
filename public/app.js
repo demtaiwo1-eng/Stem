@@ -14,7 +14,33 @@ let pollHandle=null;
 let isStudioZip=false;
 const studioConsole=document.querySelector("#studio-console");
 function markStudio(stage,state,label){const card=document.querySelector(`[data-stage="${stage}"]`);if(!card)return;card.dataset.state=state;const status=card.querySelector("em");if(status)status.textContent=label;}
-function updateStudioProgress(progress,status){if(!isStudioZip||!studioConsole)return;studioConsole.hidden=false;if(status==="completed"){["inspect","separate","vocals","qc"].forEach(s=>markStudio(s,"done","Complete"));markStudio("mix","blocked","Engineer sign-off required");document.querySelector("#studio-gate").textContent="HOLD — REVIEW REQUIRED";return;}if(status==="failed"){markStudio("mix","blocked","Processing failed");document.querySelector("#studio-gate").textContent="BLOCKED — FIX REQUIRED";return;}markStudio("inspect",progress>=18?"done":"active",progress>=18?"Complete":"Inspecting");markStudio("separate",progress>=82?"done":progress>=20?"active":"Waiting",progress>=82?"Complete":progress>=20?"Processing":"Waiting");markStudio("vocals",progress>=82?"active":"Waiting",progress>=82?"Building vocal composite":"Waiting");markStudio("qc",progress>=90?"active":"Waiting",progress>=90?"Writing report":"Waiting");markStudio("mix","blocked","Engineer sign-off required");}
+function updateStudioProgress(progress,status){if(!isStudioZip||!studioConsole)return;studioConsole.hidden=false;if(status==="completed"){["inspect","separate","vocals","qc"].forEach(s=>markStudio(s,"done","Complete"));markStudio("mix","blocked","Engineer sign-off required");document.querySelector("#studio-gate").textContent="HOLD — REVIEW REQUIRED";return;}if(status==="failed"){markStudio("mix","blocked","Processing failed");document.querySelector("#studio-gate").textContent="BLOCKED — FIX REQUIRED";return;}markStudio("inspect",progress>=18?"done":"active",progress>=18?"Complete":"Inspecting");markStudio("vocals",progress>=18?"done":"active",progress>=18?"Composite prepared":"Preparing vocal groups");markStudio("qc",progress>=18?"done":"active",progress>=18?"Report created":"Measuring source files");markStudio("separate",progress>=82?"done":progress>=20?"active":"Waiting",progress>=82?"Complete":progress>=20?"Separating stems":"Waiting");markStudio("mix","blocked","Engineer sign-off required");}
+async function renderStudioResults(id){
+ if(!isStudioZip)return;
+ const response=await fetch("/api/jobs/"+id+"/results");
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||"Could not load the studio QC report.");
+ const panel=document.querySelector("#studio-results");
+ const assets=document.querySelector("#studio-assets");
+ const issues=document.querySelector("#studio-issues");
+ panel.hidden=false;assets.replaceChildren();issues.replaceChildren();
+ (data.studioAssets||[]).forEach(asset=>{
+   const link=document.createElement("a");link.href=asset.downloadUrl;link.target="_blank";link.rel="noopener noreferrer";
+   link.textContent=asset.fileName.split("/").pop()+" · "+(asset.sizeBytes/1024/1024).toFixed(1)+" MB";
+   assets.appendChild(link);
+ });
+ const report=data.studioReport;
+ const queue=report&&Array.isArray(report.rework_queue)?report.rework_queue:[];
+ if(!queue.length){const item=document.createElement("li");item.textContent="No automatic rework flags were recorded. Human listening and sign-off are still required.";issues.appendChild(item);}
+ queue.forEach(issue=>{
+   const item=document.createElement("li");const strong=document.createElement("strong");
+   strong.textContent="["+String(issue.severity||"review").toUpperCase()+"] ";
+   item.append(strong,document.createTextNode((issue.file||"Session")+": "+(issue.issue||"Review required")+" — "+(issue.action||"Inspect manually")));
+   issues.appendChild(item);
+ });
+ const gate=report&&report.quality_gate?report.quality_gate.status:"HOLD_FOR_ENGINEER_REVIEW";
+ document.querySelector("#studio-gate").textContent=gate==="HOLD_FOR_ENGINEER_REVIEW"?"HOLD — REVIEW REQUIRED":gate;
+}
 fileInput.addEventListener("change",()=>showFile(fileInput.files[0]));
 function showFile(file){if(!file)return;isStudioZip=file.name.toLowerCase().endsWith(".zip");selected.hidden=false;selected.textContent=file.name+" · "+(file.size/1024/1024).toFixed(2)+" MB"+(isStudioZip?" · Studio session ZIP":"");if(studioConsole)studioConsole.hidden=!isStudioZip;}
 ["dragenter","dragover"].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add("drag");}));
@@ -54,6 +80,6 @@ form.addEventListener("submit",ev=>{
 });
 function failUpload(message){transferStage.textContent=message;document.querySelector("#job-state").textContent="ERROR";button.disabled=false;button.textContent="Try again →";}
 function setTransferProgress(n){const value=Math.max(0,Math.min(100,n));transferBar.style.width=value+"%";transferPercent.textContent=value+"%";}
-function poll(id){if(pollHandle)clearInterval(pollHandle);const check=async()=>{try{const r=await fetch("/api/jobs/"+id);const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not read job status.");setProgress(d.progress||5);setMessage(d.message||d.status);updateStudioProgress(d.progress||5,d.status);document.querySelector("#job-state").textContent=d.status.toUpperCase();document.querySelector("#job-title").textContent=d.status==="completed"?"Your stem pack is ready":d.status==="failed"?"Processing needs attention":"Separating your audio";if(d.status==="completed"){clearInterval(pollHandle);const link=document.querySelector("#download-link");link.href=d.downloadUrl;link.hidden=false;button.disabled=false;button.innerHTML='Separate another song <span>→</span>';}else if(d.status==="failed"){clearInterval(pollHandle);button.disabled=false;button.innerHTML='Try another upload <span>→</span>';}}catch(err){clearInterval(pollHandle);setMessage(err.message);button.disabled=false;}};check();pollHandle=setInterval(check,2500);}
+function poll(id){if(pollHandle)clearInterval(pollHandle);const check=async()=>{try{const r=await fetch("/api/jobs/"+id);const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not read job status.");setProgress(d.progress||5);setMessage(d.message||d.status);updateStudioProgress(d.progress||5,d.status);document.querySelector("#job-state").textContent=d.status.toUpperCase();document.querySelector("#job-title").textContent=d.status==="completed"?"Your stem pack is ready":d.status==="failed"?"Processing needs attention":"Separating your audio";if(d.status==="completed"){clearInterval(pollHandle);const link=document.querySelector("#download-link");link.href=d.downloadUrl;link.hidden=false;button.disabled=false;button.innerHTML='Separate another song <span>→</span>';if(isStudioZip)renderStudioResults(id).catch(error=>{const issues=document.querySelector("#studio-issues");const item=document.createElement("li");item.textContent="Could not load engineering report: "+error.message;issues.appendChild(item);});}else if(d.status==="failed"){clearInterval(pollHandle);button.disabled=false;button.innerHTML='Try another upload <span>→</span>';}}catch(err){clearInterval(pollHandle);setMessage(err.message);button.disabled=false;}};check();pollHandle=setInterval(check,2500);}
 function setProgress(n){document.querySelector("#progress-bar").style.width=Math.max(2,Math.min(100,n))+"%";}
 function setMessage(s){document.querySelector("#job-message").textContent=s;}
