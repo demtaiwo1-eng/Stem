@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
-from studio_session import build_studio_session
+from studio_session import build_studio_session, write_mixdown_handoff
 
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = os.environ["STEM_WORKER_TOKEN"]
@@ -206,7 +206,8 @@ def handle_job(job):
             progress = 20 + int((index - 1) / max(1, len(tracks)) * 55)
             api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": progress, "message": f"Separating track {index} of {len(tracks)} with CPU Demucs."})
             process_track(track, output_dir, model, output_format, work, index, len(tracks))
-        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. Packaging the stems."})
+        write_mixdown_handoff(tracks, work, model, output_format)
+        api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
         archive_path = make_archive(work)
         with archive_path.open("rb") as stream:
             response = SESSION.post(
