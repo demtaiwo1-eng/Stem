@@ -79,6 +79,24 @@ def build_studio_session(tracks, work):
                 details["loudness_error"] = str(exc)[:240]
         assets.append(details)
 
+    rates = [item["sample_rate_hz"] for item in assets if item["readable"] and item["sample_rate_hz"]]
+    dominant_rate = max(set(rates), key=rates.count) if rates else None
+    rework_queue = []
+    for item in assets:
+        if not item["readable"]:
+            rework_queue.append({"file": item["file"], "severity": "critical", "issue": "Unreadable or invalid audio", "action": "Replace or repair this source file before mixing."})
+            continue
+        if dominant_rate and item["sample_rate_hz"] != dominant_rate:
+            rework_queue.append({"file": item["file"], "severity": "review", "issue": "Sample-rate mismatch", "action": "Confirm the intended session rate and resample only if required."})
+        if item["sample_rate_hz"] and item["sample_rate_hz"] < 44100:
+            rework_queue.append({"file": item["file"], "severity": "review", "issue": "Source sample rate below 44.1 kHz", "action": "Check source provenance; upsampling cannot restore missing detail."})
+        if item.get("loudness", {}).get("true_peak_dbtp") is not None and item["loudness"]["true_peak_dbtp"] > -1.0:
+            rework_queue.append({"file": item["file"], "severity": "review", "issue": "Low peak headroom", "action": "Check for clipping and inter-sample peaks; correct gain staging before bus processing."})
+        if item["channels"] == 1:
+            rework_queue.append({"file": item["file"], "severity": "info", "issue": "Mono source", "action": "Confirm mono is intentional; do not create artificial stereo unless required."})
+    rework_path = report_dir / "rework-queue.json"
+    rework_path.write_text(json.dumps({"status": "OPEN_FOR_ENGINEER_REVIEW", "items": rework_queue}, indent=2), encoding="utf-8")
+
     readable_names = {item['file'] for item in assets if item['readable']}
     vocals = [Path(t) for t in tracks if Path(t).name in readable_names and VOCAL_HINTS.search(Path(t).stem)]
     backing = [p for p in vocals if BACKING_HINTS.search(p.stem)]
@@ -125,6 +143,7 @@ def build_studio_session(tracks, work):
         "asset_count": len(assets),
         "processable_asset_count": sum(1 for item in assets if item["readable"]),
         "assets": assets,
+        "rework_queue": rework_queue,
         "vocal_assets": [p.name for p in vocals],
         "backing_vocal_candidates": [p.name for p in backing],
         "choir_composite": choir_output,
