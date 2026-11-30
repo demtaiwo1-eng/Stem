@@ -28,4 +28,4 @@ jobs:
       - name: Check server and browser JavaScript syntax
         run: npm run check
       - name: Check audio worker Python syntax
-        run: python -m py_compile worker.py cloud-worker/app.py cloud-worker/studio_session.py
+        run: python -m py_compile worker.py cloud-worker/app.py cloud-worker/studio_session.py cloud-worker/stem_qc.py
