@@ -36,96 +36,74 @@ jobs:
         run: |
           python -m pip install --quiet requests
           python <<'PY'
-          import os, re, base64, pathlib, requests
+          import os, re, json, pathlib, requests
           from urllib.parse import urlparse
 
           raw = os.environ["TRANSFER_URL"].strip()
           parsed = urlparse(raw)
           if parsed.scheme != "https" or parsed.netloc.lower() not in ("www.swisstransfer.com", "swisstransfer.com"):
-              raise SystemExit("Enter the official https://www.swisstransfer.com/d/... link.")
-          transfer_id = parsed.path.rstrip("/").split("/")[-1]
-          if not re.fullmatch(r"[A-Za-z0-9-]{8,100}", transfer_id):
+              raise SystemExit("Enter the official SwissTransfer HTTPS link.")
+          link_id = parsed.path.rstrip("/").split("/")[-1]
+          if not re.fullmatch(r"[A-Za-z0-9-]{8,100}", link_id):
               raise SystemExit("The SwissTransfer link ID is invalid.")
 
-          password = os.environ.get("TRANSFER_PASSWORD", "")
+          session = requests.Session()
           headers = {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
-              "Accept": "application/json, text/plain, */*",
-              "Accept-Language": "en-US,en;q=0.9",
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml,application/json",
               "Referer": raw,
-              "Origin": "https://www.swisstransfer.com",
-              "Cache-Control": "no-cache",
           }
-          if password:
-              headers["Authorization"] = base64.b64encode(password.encode()).decode()
-
-          s = requests.Session()
-          info_response = s.get(
-              f"https://www.swisstransfer.com/api/links/{transfer_id}",
-              headers=headers, timeout=60
-          )
-          if info_response.status_code != 200:
-              print("SwissTransfer API response:", info_response.status_code, info_response.text[:2000], "final_url=", info_response.url)
-              info_response.raise_for_status()
-          info = info_response.json().get("data", {})
-          if info.get("message") == "Transfer need a password":
-              raise SystemExit("This transfer requires a password. Enter it in the workflow input.")
-          if info.get("message") == "The password is wrong":
-              raise SystemExit("SwissTransfer rejected the password.")
-          if info.get("message") == "All file are not finish to virus check":
-              raise SystemExit("SwissTransfer is still scanning the files. Run this workflow again shortly.")
-
-          container = info.get("container") or {}
-          files = container.get("files") or []
-          host = info.get("downloadHost")
-          link_uuid = info.get("linkUUID")
-          container_uuid = container.get("UUID")
-          if not files or not host or not link_uuid or not container_uuid:
-              raise SystemExit("SwissTransfer did not return complete file metadata.")
+          page = session.get(raw, headers=headers, timeout=60)
+          page.raise_for_status()
+          match = re.search(r'<script[^>]*data-page="app"[^>]*>(.*?)</script>', page.text, re.S)
+          if not match:
+              raise SystemExit("Could not read the transfer manifest from SwissTransfer.")
+          payload = json.loads(match.group(1))
+          transfer = payload.get("props", {}).get("transfer", {})
+          files = transfer.get("files") or []
+          if not files:
+              raise SystemExit("SwissTransfer returned no files. The transfer may have expired.")
+          if os.environ.get("TRANSFER_PASSWORD"):
+              raise SystemExit("This importer currently handles public transfers only; this transfer does not require a password.")
 
           out = pathlib.Path("release-assets")
           out.mkdir(exist_ok=True)
           total = 0
           for item in files:
-              file_id = item["UUID"]
-              original = pathlib.Path(item.get("fileName") or f"audio-{file_id}").name
+              file_id = item.get("id")
+              original = pathlib.Path(item.get("path") or f"audio-{file_id}").name
               safe = re.sub(r"[^A-Za-z0-9._ -]", "_", original).strip(" .") or f"file-{file_id}"
-              size = int(item.get("fileSizeInBytes") or 0)
-              if size <= 0:
-                  raise SystemExit(f"Invalid size for {safe}")
-              total += size
+              size = int(item.get("size") or 0)
+              if not file_id or size <= 0:
+                  raise SystemExit(f"Invalid file metadata for {safe}.")
               if size >= 100 * 1024 * 1024:
-                  raise SystemExit(f"{safe} is over GitHub's 100 MiB per-file Git limit.")
-              url = f"https://{host}/api/download/{link_uuid}/{file_id}"
-              if password:
-                  token_response = s.post(
-                      "https://www.swisstransfer.com/api/generateDownloadToken",
-                      headers=headers,
-                      json={"password": password, "containerUUID": container_uuid, "fileUUID": file_id},
-                      timeout=60
-                  )
-                  token_response.raise_for_status()
-                  token = token_response.json()
-                  if isinstance(token, str):
-                      url += "?token=" + requests.utils.quote(token, safe="")
-                  else:
-                      raise SystemExit("Could not obtain SwissTransfer download token.")
+                  raise SystemExit(f"{safe} exceeds GitHub's 100 MiB per-file Git limit.")
+              total += size
+
+              api_url = f"https://www.swisstransfer.com/api/1/links/{link_id}/files/{file_id}"
+              api_response = session.get(api_url, headers={**headers, "Accept": "application/json"}, timeout=60)
+              api_response.raise_for_status()
+              api_data = api_response.json()
+              signed_url = (api_data.get("data") or {}).get("url")
+              if api_data.get("result") != "success" or not signed_url:
+                  raise SystemExit(f"SwissTransfer did not issue a download URL for {safe}: {api_data}")
 
               target = out / safe
               print(f"Downloading {safe} ({size} bytes)")
-              with s.get(url, headers=headers, stream=True, timeout=(30, 300)) as r:
-                  r.raise_for_status()
-                  written = 0
+              written = 0
+              with session.get(signed_url, stream=True, timeout=(30, 300)) as response:
+                  response.raise_for_status()
                   with target.open("wb") as f:
-                      for chunk in r.iter_content(1024 * 1024):
+                      for chunk in response.iter_content(1024 * 1024):
                           if chunk:
                               f.write(chunk)
                               written += len(chunk)
               if written != size:
-                  raise SystemExit(f"Size check failed for {safe}: expected {size}, received {written}")
-              print(f"Verified {safe}: {written} bytes")
+                  target.unlink(missing_ok=True)
+                  raise SystemExit(f"Size verification failed for {safe}: expected {size}, received {written}.")
+              print(f"Verified {safe}: {written} bytes.")
 
-          print(f"Downloaded and verified {len(files)} file(s), {total} bytes total.")
+          print(f"SUCCESS: downloaded and verified {len(files)} file(s), {total} bytes total.")
           PY
 
       - name: Publish files as a GitHub Release
