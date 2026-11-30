@@ -195,7 +195,7 @@ def make_archive(work):
 
 
 def upload_tus(upload, file_path):
-    base = os.environ["STEM_SUPABASE_URL"].rstrip("/")
+    base = os.environ.get("STEM_STORAGE_URL", os.environ["STEM_SUPABASE_URL"]).rstrip("/")
     anon = os.environ["STEM_SUPABASE_ANON_KEY"]
     endpoint = base + "/storage/v1/upload/resumable"
     metadata = {
@@ -212,7 +212,7 @@ def upload_tus(upload, file_path):
         "Tus-Resumable": "1.0.0",
         "Upload-Length": str(size),
         "Upload-Metadata": encoded,
-        "x-signature": upload["token"],
+        "Authorization": "Bearer " + anon,
         "apikey": anon,
     }
     response = requests.post(endpoint, headers=headers, timeout=60)
@@ -233,6 +233,7 @@ def upload_tus(upload, file_path):
                 "Tus-Resumable": "1.0.0",
                 "Upload-Offset": str(offset),
                 "Content-Type": "application/offset+octet-stream",
+                "Authorization": "Bearer " + anon,
                 "apikey": anon,
             }
             patched = requests.patch(target, headers=patch_headers, data=chunk, timeout=(30, 600))
