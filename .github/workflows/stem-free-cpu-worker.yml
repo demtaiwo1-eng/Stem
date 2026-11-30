@@ -8,7 +8,7 @@ on:
       - ".github/workflows/stem-free-cpu-worker.yml"
   workflow_dispatch:
   schedule:
-    # Poll the queue every five minutes; public-repository standard runners are free.
+    # Poll the queue every five minutes; a workflow-file push also starts the worker immediately.
     - cron: "*/5 * * * *"
 
 permissions:
