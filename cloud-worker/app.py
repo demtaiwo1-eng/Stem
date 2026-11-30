@@ -351,6 +351,11 @@ def handle_job(job):
         (qc_dir / "separated-stem-qc.json").write_text(
             __import__("json").dumps(studio_report["stem_qc"], indent=2), encoding="utf-8"
         )
+        # Keep the canonical session report inside the downloadable ZIP in sync
+        # with the QC object sent to the API result manifest.
+        (qc_dir / "studio-session-report.json").write_text(
+            __import__("json").dumps(studio_report, indent=2), encoding="utf-8"
+        )
         qc_lines = [
             "SEPARATED STEM SIGNAL CHECK",
             f"Stems checked: {len(stem_qc_results)}",
