@@ -58,6 +58,9 @@ jobs:
             git ls-tree -r --name-only "$AFTER_SHA" -- public/audio/originals/ > "$list"
           elif [[ "$EVENT_NAME" == "push" ]]; then
             git diff --diff-filter=ACMR --name-only "$BEFORE_SHA" "$AFTER_SHA" -- public/audio/originals/ > "$list"
+            if grep -qx "public/audio/originals/.stem-auto-process-all" "$list"; then
+              git ls-tree -r --name-only "$AFTER_SHA" -- public/audio/originals/ > "$list"
+            fi
           else
             git ls-tree -r --name-only HEAD -- public/audio/originals/ > "$list"
           fi
