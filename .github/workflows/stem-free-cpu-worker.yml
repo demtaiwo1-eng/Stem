@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: stem-free-cpu-worker
@@ -68,20 +69,10 @@ jobs:
           print(f"Audio output preflight passed: torch={torch.__version__}, torchaudio={torchaudio.__version__}")
           PY
 
-      - name: Validate worker credentials
-        env:
-          STEM_WORKER_TOKEN: ${{ secrets.STEM_WORKER_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "$STEM_WORKER_TOKEN" ] || [ "${#STEM_WORKER_TOKEN}" -lt 32 ]; then
-            echo "::error::Add a repository Actions secret named STEM_WORKER_TOKEN (at least 32 characters)."
-            exit 1
-          fi
-
       - name: Claim and process queued jobs
         working-directory: cloud-worker
         env:
-          STEM_API_BASE: https://stem-api-o0ij.onrender.com
+          STEM_API_BASE: https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api
           STEM_WORKER_TOKEN: ${{ secrets.STEM_WORKER_TOKEN }}
           STEM_MODEL: htdemucs_6s
           STEM_CPU_THREADS: "2"
