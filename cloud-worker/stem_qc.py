@@ -93,8 +93,8 @@ def inspect_stem(source_path, stem_path, stem_name, track_name):
         stem_mono = []
         for frame in range(start, end):
             offset = frame * 2
-            src_mono.append((source[offset] + source[offset + 1]) * 0.5)
-            stem_mono.append((stem[offset] + stem[offset + 1]) * 0.5)
+            src_mono.extend((source[offset], source[offset + 1]))
+            stem_mono.extend((stem[offset], stem[offset + 1]))
         source_db = _db(_rms(src_mono))
         stem_db = _db(_rms(stem_mono))
         source_active = source_db >= SOURCE_ACTIVE_DBFS
