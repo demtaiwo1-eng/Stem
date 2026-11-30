@@ -345,6 +345,7 @@ def main():
     if not API_BASE.startswith("https://") and not API_BASE.startswith("http://127.0.0.1"):
         raise SystemExit("STEM_API_BASE must be an HTTPS URL.")
     obtain_oidc_token()
+    log.info("STEM worker authenticated to the Supabase API; private Storage uploads use short-lived Auth sessions.")
     one_shot = os.getenv("STEM_ONESHOT", "0").lower() in {"1", "true", "yes"}
     if one_shot:
         max_jobs = max(1, int(os.getenv("STEM_MAX_JOBS_PER_RUN", "3")))
