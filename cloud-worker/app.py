@@ -212,7 +212,7 @@ def upload_tus(upload, file_path):
         "Tus-Resumable": "1.0.0",
         "Upload-Length": str(size),
         "Upload-Metadata": encoded,
-        "Authorization": "Bearer " + anon,
+        "Authorization": "Bearer " + upload["accessToken"],
         "apikey": anon,
     }
     response = requests.post(endpoint, headers=headers, timeout=60)
@@ -233,7 +233,7 @@ def upload_tus(upload, file_path):
                 "Tus-Resumable": "1.0.0",
                 "Upload-Offset": str(offset),
                 "Content-Type": "application/offset+octet-stream",
-                "Authorization": "Bearer " + anon,
+                "Authorization": "Bearer " + upload["accessToken"],
                 "apikey": anon,
             }
             patched = requests.patch(target, headers=patch_headers, data=chunk, timeout=(30, 600))
