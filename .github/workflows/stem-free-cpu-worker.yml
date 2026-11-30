@@ -51,6 +51,40 @@ jobs:
           fi
           ffmpeg -version
 
+      - name: Self-test silent-section and dropout detection
+        working-directory: cloud-worker
+        run: |
+          python - <<'PY'
+          import math
+          import struct
+          import tempfile
+          import wave
+          from pathlib import Path
+          from stem_qc import inspect_stem
+
+          rate = 48000
+          duration = 4.0
+          with tempfile.TemporaryDirectory() as folder:
+              source = Path(folder) / "source.wav"
+              stem = Path(folder) / "stem-with-silent-gap.wav"
+              with wave.open(str(source), "wb") as src, wave.open(str(stem), "wb") as out:
+                  for stream in (src, out):
+                      stream.setnchannels(2)
+                      stream.setsampwidth(2)
+                      stream.setframerate(rate)
+                  for frame in range(int(rate * duration)):
+                      seconds = frame / rate
+                      sample = int(math.sin(2 * math.pi * 440 * seconds) * 9000)
+                      src.writeframesraw(struct.pack("<hh", sample, sample))
+                      separated = 0 if 1.5 <= seconds < 3.5 else sample
+                      out.writeframesraw(struct.pack("<hh", separated, separated))
+              report = inspect_stem(source, stem, "guitar", "synthetic-qc-test")
+              assert report["status"] == "REVIEW", report
+              assert report["possible_dropout_regions"], report
+              assert any("Possible missing or silent sections" in flag["issue"] for flag in report["flags"]), report
+              print("PASS: QC detected the synthetic 2-second silent gap:", report["possible_dropout_regions"])
+          PY
+
       - name: Install Demucs worker
         working-directory: cloud-worker
         run: |
