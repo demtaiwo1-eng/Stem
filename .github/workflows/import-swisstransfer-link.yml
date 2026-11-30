@@ -29,6 +29,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
       - name: Download every file from SwissTransfer
         env:
           TRANSFER_URL: ${{ inputs.transfer_url || 'https://www.swisstransfer.com/dl/01a2266f-b7f2-774b-b0ed-1b8634a2aaa0' }}
@@ -105,6 +111,27 @@ jobs:
 
           print(f"SUCCESS: downloaded and verified {len(files)} file(s), {total} bytes total.")
           PY
+
+      - name: Commit originals into Stem audio library
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public/audio/originals
+          cp -f -- release-assets/* public/audio/originals/
+          cd public/audio/originals
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cd ../../..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/audio/originals
+          if git diff --cached --quiet; then
+            echo "Audio originals already match; no commit needed."
+          else
+            git commit -m "Import original audio from SwissTransfer"
+            git push origin HEAD:main
+          fi
+          echo "Committed files:"
+          git ls-tree -r --long HEAD public/audio/originals
 
       - name: Publish files as a GitHub Release
         uses: softprops/action-gh-release@v2
