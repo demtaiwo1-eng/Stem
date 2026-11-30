@@ -366,7 +366,7 @@ def handle_job(job):
             )
             for flag in item.get("flags", []):
                 qc_lines.append(f"  - {flag['severity'].upper()}: {flag['issue']} — {flag['action']}")
-        (qc_dir / "separated-stem-qc.txt").write_text("\\n".join(qc_lines) + "\\n", encoding="utf-8")
+        (qc_dir / "separated-stem-qc.txt").write_text("\n".join(qc_lines) + "\n", encoding="utf-8")
 
         write_mixdown_handoff(tracks, work, model, output_format)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
