@@ -249,7 +249,7 @@ app.post('/api/jobs/local', asyncRoute(async (req, res) => {
 }));
 
 // Backwards-compatible upload endpoint. It stores jobs but never invokes a paid processor.
-app.post('/api/jobs', uploadLimiter, upload.single('audio'), asyncRoute(async (req, res) => {
+app.post('/api/jobs', studioAuth, uploadLimiter, upload.single('audio'), asyncRoute(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Choose an audio file or ZIP package first.' });
   const id = randomUUID(), originalName = safeName(req.file.originalname);
   const ext = path.extname(originalName).toLowerCase() || '.audio';
@@ -258,8 +258,8 @@ app.post('/api/jobs', uploadLimiter, upload.single('audio'), asyncRoute(async (r
   try {
     await uploadFile(inputKey, req.file.path, req.file.mimetype || 'application/octet-stream');
     await pool.query(
-      "INSERT INTO public.stem_jobs (id, original_name, status, progress, message, input_key, model, output_format, input_size_bytes, input_content_type, source_type, processor) VALUES ($1,$2,'queued',3,'Upload saved. Waiting for the GitHub Actions Demucs worker…',$3,$4,$5,$6,$7,$8,'cloud-demucs')",
-      [id, originalName, inputKey, MODEL, outputFormat, req.file.size, req.file.mimetype || 'application/octet-stream', ext === '.zip' ? 'zip' : 'audio']
+      "INSERT INTO public.stem_jobs (id, owner_id, original_name, status, progress, message, input_key, model, output_format, input_size_bytes, input_content_type, source_type, processor) VALUES ($1,$2,$3,'queued',3,'Upload saved. Waiting for the GitHub Actions Demucs worker…',$4,$5,$6,$7,$8,$9,'cloud-demucs')",
+      [id, req.stemUser.id, originalName, inputKey, MODEL, outputFormat, req.file.size, req.file.mimetype || 'application/octet-stream', ext === '.zip' ? 'zip' : 'audio']
     );
   } finally { await fs.promises.rm(req.file.path, { force: true }).catch(() => {}); }
   // The source is safely stored and the queued job is committed before waking the worker.
@@ -273,7 +273,14 @@ app.post('/api/jobs', uploadLimiter, upload.single('audio'), asyncRoute(async (r
   });
 }));
 
-app.get('/api/jobs/:id', asyncRoute(async (req, res) => {
+app.get('/api/jobs', studioAuth, asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    'SELECT id, original_name, status, progress, message, created_at, completed_at FROM public.stem_jobs WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100',
+    [req.stemUser.id]
+  );
+  res.json({ jobs: result.rows.map(job => ({ id: job.id, name: job.original_name, status: job.status, progress: job.progress, message: job.message, createdAt: job.created_at, completedAt: job.completed_at })) });
+}));
+app.get('/api/jobs/:id', ownedJob, asyncRoute(async (req, res) => {
   const result = await pool.query('SELECT * FROM public.stem_jobs WHERE id = $1', [req.params.id]);
   const job = result.rows[0];
   if (!job) return res.status(404).json({ error: 'Job not found.' });
@@ -434,7 +441,7 @@ app.post('/api/worker/jobs/:id/fail', requireWorker, asyncRoute(async (req, res)
   res.json({ id: req.params.id, status: 'failed' });
 }));
 
-app.get('/api/jobs/:id/results', asyncRoute(async (req, res) => {
+app.get('/api/jobs/:id/results', ownedJob, asyncRoute(async (req, res) => {
   const result = await pool.query('SELECT status, result_manifest FROM public.stem_jobs WHERE id = $1', [req.params.id]);
   const job = result.rows[0];
   if (!job) return res.status(404).json({ error: 'Job not found.' });
@@ -450,7 +457,7 @@ app.get('/api/jobs/:id/results', asyncRoute(async (req, res) => {
   res.json({ ...job.result_manifest, files, studioAssets });
 }));
 
-app.get('/api/jobs/:id/stems/:index', asyncRoute(async (req, res) => {
+app.get('/api/jobs/:id/stems/:index', ownedJob, asyncRoute(async (req, res) => {
   const result = await pool.query('SELECT status, result_manifest FROM public.stem_jobs WHERE id = $1', [req.params.id]);
   const job = result.rows[0];
   if (!job || job.status !== 'completed' || !job.result_manifest) return res.status(404).json({ error: 'Stem is not ready.' });
@@ -475,7 +482,7 @@ app.get('/api/jobs/:id/stems/:index', asyncRoute(async (req, res) => {
   await pipeline(object.Body, res);
 }));
 
-app.get('/api/jobs/:id/studio-assets/:index', asyncRoute(async (req, res) => {
+app.get('/api/jobs/:id/studio-assets/:index', ownedJob, asyncRoute(async (req, res) => {
   const result = await pool.query('SELECT status, result_manifest FROM public.stem_jobs WHERE id = $1', [req.params.id]);
   const job = result.rows[0];
   if (!job || job.status !== 'completed' || !job.result_manifest) return res.status(404).json({ error: 'Studio asset is not ready.' });
@@ -499,7 +506,7 @@ app.get('/api/jobs/:id/studio-assets/:index', asyncRoute(async (req, res) => {
   await pipeline(object.Body, res);
 }));
 
-app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
+app.get('/api/jobs/:id/download', ownedJob, asyncRoute(async (req, res) => {
   const result = await pool.query(
     'SELECT original_name, status, result_manifest, result_key FROM public.stem_jobs WHERE id = $1',
     [req.params.id]
@@ -589,6 +596,15 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
 // Authentication uses opaque bearer sessions; project queries are always owner-scoped.
 const studioUpload = multer({ dest: TMP_DIR, limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024, files: 40 } });
 const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
+function ownedJob(req, res, next) {
+  studioAuth(req, res, () => {
+    pool.query('SELECT id FROM public.stem_jobs WHERE id=$1 AND owner_id=$2', [req.params.id, req.stemUser.id])
+      .then(result => {
+        if (!result.rows[0]) return res.status(404).json({ error: 'Separation job not found in this account.' });
+        next();
+      }).catch(next);
+  });
+}
 function studioAuth(req, res, next) {
   const token = String(req.get('authorization') || '').replace(/^Bearer\\s+/i, '');
   if (!token || token.length < 32) return res.status(401).json({ error: 'Sign in to your STEM test account to access saved projects.' });
@@ -732,6 +748,7 @@ async function start() {
     token_hash TEXT NOT NULL UNIQUE, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
   await pool.query('CREATE INDEX IF NOT EXISTS stem_sessions_expiry_idx ON public.stem_sessions (expires_at)');
+  await pool.query('ALTER TABLE public.stem_jobs ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES public.stem_users(id) ON DELETE SET NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS public.stem_projects (
     id UUID PRIMARY KEY, owner_id UUID NOT NULL REFERENCES public.stem_users(id) ON DELETE CASCADE,
     name TEXT NOT NULL, metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
