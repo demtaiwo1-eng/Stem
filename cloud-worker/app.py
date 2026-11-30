@@ -167,7 +167,7 @@ def process_track(track, output_dir, model, output_format, work, index, total):
         for sample_rate, codec in encodings:
             subprocess.run([
                 "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(demucs_wav),
-                "-map", "0:a:0", "-af", "aresample=48000:async=1:first_pts=0,apad",
+                "-map", "0:a:0", "-af", f"aresample={sample_rate}:async=1:first_pts=0,apad",
                 "-t", f"{source_duration:.6f}", "-ac", "2", "-ar", str(sample_rate),
                 "-c:a", codec, str(destination)
             ], check=True, timeout=3600)
