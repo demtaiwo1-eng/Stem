@@ -48,6 +48,7 @@ def obtain_oidc_token():
 
 
 def api(method, path, **kwargs):
+    obtain_oidc_token()
     response = SESSION.request(method, API_BASE + path, timeout=kwargs.pop("timeout", 60), **kwargs)
     response.raise_for_status()
     return response
@@ -320,6 +321,7 @@ def heartbeat_loop():
 
 
 def claim_next_job():
+    obtain_oidc_token()
     attempts = max(1, int(os.getenv("STEM_API_CLAIM_RETRIES", "5")))
     for attempt in range(1, attempts + 1):
         try:
