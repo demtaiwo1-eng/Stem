@@ -20,4 +20,4 @@ jobs:
       - name: Check API JavaScript
         run: node --check server.js
       - name: Check Python workers
-        run: python -m py_compile local-worker/worker.py cloud-worker/app.py
+        run: python -m py_compile local-worker/worker.py cloud-worker/app.py cloud-worker/studio_session.py cloud-worker/stem_qc.py
