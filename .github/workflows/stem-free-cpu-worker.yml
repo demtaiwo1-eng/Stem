@@ -73,7 +73,8 @@ jobs:
         working-directory: cloud-worker
         env:
           STEM_API_BASE: https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api
-          STEM_WORKER_TOKEN: ${{ secrets.STEM_WORKER_TOKEN }}
+          STEM_SUPABASE_URL: https://eixzrtqqosbyyxxbpvjp.supabase.co
+          STEM_SUPABASE_ANON_KEY: sb_publishable_g87GblqXdWCxKLbxkI6i6w_Tn_En2s
           STEM_MODEL: htdemucs_6s
           STEM_CPU_THREADS: "2"
           STEM_ONESHOT: "1"
