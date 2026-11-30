@@ -195,8 +195,6 @@ def make_archive(work):
 
 
 def upload_tus(upload, file_path):
-    from tusclient import client
-
     base = os.environ.get("STEM_STORAGE_URL", os.environ["STEM_SUPABASE_URL"]).rstrip("/")
     anon = os.environ["STEM_SUPABASE_ANON_KEY"]
     endpoint = base + "/storage/v1/upload/resumable"
@@ -206,21 +204,46 @@ def upload_tus(upload, file_path):
         "contentType": upload.get("contentType") or "application/octet-stream",
         "cacheControl": "3600",
     }
+    encoded = ",".join(
+        key + " " + __import__("base64").b64encode(value.encode()).decode()
+        for key, value in metadata.items()
+    )
     size = Path(file_path).stat().st_size
+    headers = {
+        "Tus-Resumable": "1.0.0",
+        "Upload-Length": str(size),
+        "Upload-Metadata": encoded,
+        "Authorization": "Bearer " + upload["accessToken"],
+        "apikey": anon,
+    }
+    # Supabase accepts the standard empty TUS creation POST; file bytes follow in PATCH requests.
+    response = requests.post(endpoint, headers=headers, timeout=(30, 60))
+    response.raise_for_status()
+    location = response.headers.get("Location")
+    if not location:
+        raise RuntimeError("Supabase Storage did not return a resumable upload URL.")
+    from urllib.parse import urljoin
+    target = urljoin(endpoint, location)
+    offset = int(response.headers.get("Upload-Offset", "0"))
+    chunk_size = 6 * 1024 * 1024
     with open(file_path, "rb") as stream:
-        tus_client = client.TusClient(
-            endpoint,
-            headers={
+        while offset < size:
+            stream.seek(offset)
+            chunk = stream.read(min(chunk_size, size - offset))
+            if not chunk:
+                break
+            patch_headers = {
+                "Tus-Resumable": "1.0.0",
+                "Upload-Offset": str(offset),
+                "Content-Type": "application/offset+octet-stream",
                 "Authorization": "Bearer " + upload["accessToken"],
                 "apikey": anon,
-            },
-        )
-        uploader = tus_client.uploader(
-            file_stream=stream,
-            chunk_size=6 * 1024 * 1024,
-            metadata=metadata,
-        )
-        uploader.upload()
+            }
+            patched = requests.patch(target, headers=patch_headers, data=chunk, timeout=(30, 600))
+            patched.raise_for_status()
+            offset = int(patched.headers.get("Upload-Offset", offset + len(chunk)))
+    if offset != size:
+        raise RuntimeError(f"Resumable upload incomplete: {offset} of {size} bytes.")
     return upload["path"]
 
 
