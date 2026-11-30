@@ -15,7 +15,7 @@ import torch
 from studio_session import build_studio_session, write_mixdown_handoff
 
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
-TOKEN = os.environ["STEM_WORKER_TOKEN"]
+TOKEN = ""
 POLL_SECONDS = int(os.getenv("STEM_POLL_SECONDS", "8"))
 MODEL_DEFAULT = os.getenv("STEM_MODEL", "htdemucs_6s")
 MAX_TRACKS = int(os.getenv("STEM_MAX_TRACKS", "20"))
@@ -25,10 +25,26 @@ SESSION_ASSET_EXTENSIONS = {".mid", ".midi", ".txt", ".pdf", ".json", ".xml", ".
 MAX_SESSION_FILES = int(os.getenv("STEM_MAX_SESSION_FILES", "250"))
 STEMS = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 SESSION = requests.Session()
-SESSION.headers.update({"Authorization": f"Bearer {TOKEN}", "User-Agent": "STEM-GitHub-Actions-Worker/1.0"})
+SESSION.headers.update({"User-Agent": "STEM-GitHub-Actions-Worker/1.0"})
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("stem-worker")
 torch.set_num_threads(max(1, int(os.getenv("STEM_CPU_THREADS", "2"))))
+
+
+def obtain_oidc_token():
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not request_url or not request_token:
+        raise RuntimeError("GitHub Actions OIDC token request is unavailable; check id-token: write permission.")
+    separator = "&" if "?" in request_url else "?"
+    response = requests.get(request_url + separator + "audience=stem-worker",
+                            headers={"Authorization": "Bearer " + request_token}, timeout=30)
+    response.raise_for_status()
+    token = response.json().get("value")
+    if not token:
+        raise RuntimeError("GitHub Actions did not return an OIDC identity token.")
+    SESSION.headers["Authorization"] = "Bearer " + token
+    return token
 
 
 def api(method, path, **kwargs):
