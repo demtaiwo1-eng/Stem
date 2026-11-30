@@ -1,0 +1,100 @@
+name: Process audio already stored in Stem
+on:
+  workflow_dispatch:
+    inputs:
+      source_path:
+        description: "Audio file path inside public/audio/originals"
+        required: true
+        default: "public/audio/originals/Amala COVER _Remix_ - usesuno.com.wav"
+        type: string
+      output_format:
+        description: "Preferred downloadable stem format"
+        required: true
+        default: "mp3"
+        type: choice
+        options:
+          - mp3
+          - wav
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: stem-repo-audio-submit
+  cancel-in-progress: false
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out Stem audio library
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Validate selected repository audio file
+        id: source
+        env:
+          REQUESTED_PATH: ${{ inputs.source_path }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          requested = os.environ["REQUESTED_PATH"]
+          root = Path("public/audio/originals").resolve()
+          candidate = Path(requested).resolve()
+          allowed = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
+          if root not in candidate.parents:
+              raise SystemExit("Select a file from public/audio/originals only.")
+          if candidate.suffix.lower() not in allowed:
+              raise SystemExit("Unsupported audio format. Choose WAV, MP3, FLAC, M4A, AAC, OGG or OPUS.")
+          if not candidate.is_file():
+              raise SystemExit(f"Audio file not found in this commit: {requested}")
+          size = candidate.stat().st_size
+          if not size or size > 250 * 1024 * 1024:
+              raise SystemExit(f"File is empty or exceeds the 250 MiB STEM API limit ({size} bytes).")
+          print(f"Selected: {candidate.name} ({size:,} bytes)")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"path={candidate.as_posix()}\n")
+              output.write(f"name={candidate.name}\n")
+              output.write(f"bytes={size}\n")
+          PY
+      - name: Submit repository audio to STEM processing queue
+        id: submit
+        env:
+          SOURCE_PATH: ${{ steps.source.outputs.path }}
+          OUTPUT_FORMAT: ${{ inputs.output_format }}
+          STEM_API_BASE: https://stem-api-o0ij.onrender.com
+        run: |
+          set -euo pipefail
+          response="$(curl --fail-with-body --silent --show-error \
+            --connect-timeout 30 --max-time 7200 \
+            -F "audio=@${SOURCE_PATH};filename=${SOURCE_PATH##*/}" \
+            -F "outputFormat=${OUTPUT_FORMAT}" \
+            "${STEM_API_BASE}/api/jobs")"
+          echo "$response"
+          python - <<'PY' "$response"
+          import json, os, sys
+          data = json.loads(sys.argv[1])
+          if not data.get("id"):
+              raise SystemExit("STEM API did not return a job ID.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"job_id={data['id']}\n")
+          print("STEM job accepted:", data["id"])
+          print("Status:", data.get("status", "unknown"))
+          print(data.get("message", ""))
+          PY
+      - name: Start the free Demucs CPU worker immediately
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run stem-free-cpu-worker.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "The free Demucs worker has been dispatched."
+      - name: Report job tracking details
+        env:
+          JOB_ID: ${{ steps.submit.outputs.job_id }}
+        run: |
+          echo "Job ID: $JOB_ID"
+          echo "Track status: https://stem-api-o0ij.onrender.com/api/jobs/$JOB_ID"
+          echo "Worker runs: https://github.com/$GITHUB_REPOSITORY/actions/workflows/stem-free-cpu-worker.yml"
