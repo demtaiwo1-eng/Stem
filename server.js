@@ -446,14 +446,14 @@ app.get('/api/jobs/:id/results', ownedJob, asyncRoute(async (req, res) => {
   const job = result.rows[0];
   if (!job) return res.status(404).json({ error: 'Job not found.' });
   if (job.status !== 'completed' || !job.result_manifest) return res.status(409).json({ error: 'Results are not ready.' });
-  const files = (job.result_manifest.files || []).map((file, index) => ({
+  const files = await Promise.all((job.result_manifest.files || []).map(async file => ({
     ...file,
-    streamUrl: '/api/jobs/' + req.params.id + '/stems/' + index
-  }));
-  const studioAssets = (job.result_manifest.studioAssets || []).map((file, index) => ({
+    streamUrl: await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey }), { expiresIn: 900 })
+  })));
+  const studioAssets = await Promise.all((job.result_manifest.studioAssets || []).map(async file => ({
     ...file,
-    streamUrl: '/api/jobs/' + req.params.id + '/studio-assets/' + index
-  }));
+    streamUrl: await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey }), { expiresIn: 900 })
+  })));
   res.json({ ...job.result_manifest, files, studioAssets });
 }));
 
