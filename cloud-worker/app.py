@@ -208,23 +208,25 @@ def upload_tus(upload, file_path):
         for key, value in metadata.items()
     )
     size = Path(file_path).stat().st_size
-    headers = {
-        "Tus-Resumable": "1.0.0",
-        "Upload-Length": str(size),
-        "Upload-Metadata": encoded,
-        "Authorization": "Bearer " + upload["accessToken"],
-        "apikey": anon,
-    }
-    response = requests.post(endpoint, headers=headers, timeout=60)
-    response.raise_for_status()
-    location = response.headers.get("Location")
-    if not location:
-        raise RuntimeError("Supabase Storage did not return a resumable upload URL.")
-    from urllib.parse import urljoin
-    target = urljoin(endpoint, location)
-    offset = 0
     chunk_size = 6 * 1024 * 1024
     with open(file_path, "rb") as stream:
+        first_chunk = stream.read(min(chunk_size, size))
+        headers = {
+            "Tus-Resumable": "1.0.0",
+            "Upload-Length": str(size),
+            "Upload-Metadata": encoded,
+            "Content-Type": "application/offset+octet-stream",
+            "Authorization": "Bearer " + upload["accessToken"],
+            "apikey": anon,
+        }
+        response = requests.post(endpoint, headers=headers, data=first_chunk, timeout=(30, 600))
+        response.raise_for_status()
+        location = response.headers.get("Location")
+        if not location:
+            raise RuntimeError("Supabase Storage did not return a resumable upload URL.")
+        from urllib.parse import urljoin
+        target = urljoin(endpoint, location)
+        offset = int(response.headers.get("Upload-Offset", len(first_chunk)))
         while offset < size:
             chunk = stream.read(chunk_size)
             if not chunk:
