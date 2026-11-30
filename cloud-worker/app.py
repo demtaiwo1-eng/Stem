@@ -12,7 +12,8 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
-from studio_session import build_studio_session, write_mixdown_handoff\nfrom stem_qc import inspect_stem, probe_audio
+from studio_session import build_studio_session, write_mixdown_handoff
+from stem_qc import inspect_stem, probe_audio
 
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = ""
