@@ -16,8 +16,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: stem-free-cpu-worker-v2
-  cancel-in-progress: false
+  group: stem-free-cpu-worker
+  cancel-in-progress: true
 
 jobs:
   separate-audio:
