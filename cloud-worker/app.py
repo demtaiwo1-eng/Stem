@@ -193,6 +193,63 @@ def make_archive(work):
     return archive_path
 
 
+def upload_tus(upload, file_path):
+    base = os.environ["STEM_SUPABASE_URL"].rstrip("/")
+    anon = os.environ["STEM_SUPABASE_ANON_KEY"]
+    endpoint = base + "/storage/v1/upload/resumable"
+    metadata = {
+        "bucketName": upload["bucket"],
+        "objectName": upload["path"],
+        "contentType": upload.get("contentType") or "application/octet-stream",
+    }
+    encoded = ",".join(
+        key + " " + __import__("base64").b64encode(value.encode()).decode()
+        for key, value in metadata.items()
+    )
+    size = Path(file_path).stat().st_size
+    headers = {
+        "Tus-Resumable": "1.0.0",
+        "Upload-Length": str(size),
+        "Upload-Metadata": encoded,
+        "x-signature": upload["token"],
+        "apikey": anon,
+    }
+    response = requests.post(endpoint, headers=headers, timeout=60)
+    response.raise_for_status()
+    location = response.headers.get("Location")
+    if not location:
+        raise RuntimeError("Supabase Storage did not return a resumable upload URL.")
+    from urllib.parse import urljoin
+    target = urljoin(endpoint, location)
+    offset = 0
+    chunk_size = 6 * 1024 * 1024
+    with open(file_path, "rb") as stream:
+        while offset < size:
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
+            patch_headers = {
+                "Tus-Resumable": "1.0.0",
+                "Upload-Offset": str(offset),
+                "Content-Type": "application/offset+octet-stream",
+                "apikey": anon,
+            }
+            patched = requests.patch(target, headers=patch_headers, data=chunk, timeout=(30, 600))
+            patched.raise_for_status()
+            offset = int(patched.headers.get("Upload-Offset", offset + len(chunk)))
+    if offset != size:
+        raise RuntimeError(f"Resumable upload incomplete: {offset} of {size} bytes.")
+    return upload["path"]
+
+
+def upload_result_file(job_id, file_path, content_type):
+    path = Path(file_path)
+    signed = api("POST", f"/api/worker/jobs/{job_id}/result-upload-url",
+                 json={"fileName": path.name, "contentType": content_type}, timeout=30).json()
+    upload_tus(signed, path)
+    return signed["key"]
+
+
 def report_failure(job_id, error):
     try:
         api("POST", f"/api/worker/jobs/{job_id}/fail", json={"error": str(error)[:900]}, timeout=30)
@@ -225,14 +282,32 @@ def handle_job(job):
         write_mixdown_handoff(tracks, work, model, output_format)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
         archive_path = make_archive(work)
-        with archive_path.open("rb") as stream:
-            response = SESSION.post(
-                API_BASE + f"/api/worker/jobs/{job_id}/result",
-                files={"archive": ("STEM-results.zip", stream, "application/zip")},
-                timeout=(30, 1800)
-            )
-        response.raise_for_status()
-        log.info("Job %s completed: %s tracks", job_id, len(tracks))
+        archive_key = upload_result_file(job_id, archive_path, "application/zip")
+        manifest_files = []
+        for stem_file in sorted((work / "pack").rglob("*")):
+            if not stem_file.is_file() or stem_file.suffix.lower() not in {".wav", ".mp3"}:
+                continue
+            stem_name = stem_file.stem.rsplit("_", 1)[-1].lower()
+            if stem_name not in STEMS:
+                continue
+            content_type = "audio/mpeg" if stem_file.suffix.lower() == ".mp3" else "audio/wav"
+            object_key = upload_result_file(job_id, stem_file, content_type)
+            manifest_files.append({
+                "track": stem_file.parent.name,
+                "stem": stem_name,
+                "fileName": stem_file.name,
+                "key": object_key,
+                "sizeBytes": stem_file.stat().st_size,
+                "contentType": content_type,
+            })
+        api("POST", f"/api/worker/jobs/{job_id}/complete", json={
+            "archiveKey": archive_key,
+            "files": manifest_files,
+            "model": model,
+            "outputFormat": output_format,
+            "studioReport": studio_report,
+        }, timeout=60)
+        log.info("Job %s completed: %s tracks, %s stem assets", job_id, len(tracks), len(manifest_files))
 
 
 def heartbeat_loop():
