@@ -622,7 +622,8 @@ app.get('/api/studio/projects', studioAuth, asyncRoute(async (req, res) => {
   res.json({ projects: result.rows.map(row => ({ id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at, trackCount: Array.isArray(row.metadata?.tracks) ? row.metadata.tracks.length : 0 })) });
 }));
 app.post('/api/studio/projects', studioAuth, studioUpload.array('assets', 40), asyncRoute(async (req, res) => {
-  const id = randomUUID();
+  const requestedId = String(req.body?.projectId || '');
+  const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedId) ? requestedId : randomUUID();
   const name = String(req.body?.name || 'Untitled session').trim().slice(0, 80) || 'Untitled session';
   let metadata;
   try { metadata = JSON.parse(String(req.body?.metadata || '{}')); }
@@ -642,7 +643,8 @@ app.post('/api/studio/projects', studioAuth, studioUpload.array('assets', 40), a
       assets.push({ key, fileName:safeName(file.originalname), contentType:file.mimetype||'application/octet-stream', sizeBytes:file.size, trackIndex:i });
     }
     await client.query('BEGIN');
-    await client.query('INSERT INTO public.stem_projects (id, owner_id, name, metadata) VALUES ($1,$2,$3,$4)', [id,req.stemUser.id,name,{...metadata,assets}]);
+    await client.query('INSERT INTO public.stem_projects (id, owner_id, name, metadata) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, metadata=EXCLUDED.metadata, updated_at=NOW() WHERE public.stem_projects.owner_id=EXCLUDED.owner_id', [id,req.stemUser.id,name,{...metadata,assets}]);
+    await client.query('DELETE FROM public.stem_project_assets WHERE project_id=$1 AND owner_id=$2',[id,req.stemUser.id]);
     for (const asset of assets) await client.query('INSERT INTO public.stem_project_assets (project_id, owner_id, object_key, file_name, content_type, size_bytes, track_index) VALUES ($1,$2,$3,$4,$5,$6,$7)',[id,req.stemUser.id,asset.key,asset.fileName,asset.contentType,asset.sizeBytes,asset.trackIndex]);
     await client.query('COMMIT');
     res.status(201).json({ id, name, trackCount: assets.length, savedAt: new Date().toISOString() });
