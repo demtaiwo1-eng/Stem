@@ -283,7 +283,13 @@ def handle_job(job):
         write_mixdown_handoff(tracks, work, model, output_format)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
         archive_path = make_archive(work)
-        archive_key = upload_result_file(job_id, archive_path, "application/zip")
+        archive_key = ""
+        # Supabase Free enforces a 50 MB maximum object size. Large result packs
+        # are assembled in the user's browser from the individually stored stems.
+        if archive_path.stat().st_size <= 45 * 1024 * 1024:
+            archive_key = upload_result_file(job_id, archive_path, "application/zip")
+        else:
+            log.info("Result ZIP exceeds the safe single-object size; individual stems will be packaged by the browser.")
         manifest_files = []
         for stem_file in sorted((work / "pack").rglob("*")):
             if not stem_file.is_file() or stem_file.suffix.lower() not in {".wav", ".mp3"}:
