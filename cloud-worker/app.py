@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
-from studio_session import build_studio_session, write_mixdown_handoff
+from studio_session import build_studio_session, write_mixdown_handoff\nfrom stem_qc import inspect_stem, probe_audio
 
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = ""
@@ -122,55 +122,86 @@ def extract_tracks(source, job, work):
 
 
 def process_track(track, output_dir, model, output_format, work, index, total):
+    shifts = max(1, int(os.getenv("STEM_DEMUCS_SHIFTS", "2")))
+    overlap = float(os.getenv("STEM_DEMUCS_OVERLAP", "0.25"))
     command = [
         sys.executable, "-m", "demucs", "--device", "cpu", "-j", "1",
+        "--shifts", str(shifts), "--overlap", str(overlap),
         "-n", model, "--out", str(output_dir), str(track)
     ]
     env = os.environ.copy()
     env.update({"OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1"})
-    log.info("Processing track %s of %s: %s", index, total, track.name)
+    log.info("Processing track %s of %s with %s (shifts=%s): %s", index, total, model, shifts, track.name)
     subprocess.run(command, check=True, timeout=int(os.getenv("STEM_TRACK_TIMEOUT_SECONDS", "14400")), env=env)
     result_dir = output_dir / model / track.stem
     if not result_dir.is_dir():
         raise RuntimeError("Demucs did not create its expected output directory.")
+
     track_dir = work / "pack" / safe_track_name(track.name)
     track_dir.mkdir(parents=True, exist_ok=True)
-    found = 0
+    source_info = probe_audio(track)
+    source_duration = source_info["duration_seconds"]
+    if source_duration <= 0:
+        raise RuntimeError(f"Could not read the source duration for {track.name}.")
+
+    stem_reports = []
     missing = []
     for stem in STEMS:
-        wav = result_dir / f"{stem}.wav"
-        if not wav.is_file() or wav.stat().st_size <= 44:
+        demucs_wav = result_dir / f"{stem}.wav"
+        if not demucs_wav.is_file() or demucs_wav.stat().st_size <= 44:
             missing.append(stem)
             continue
-        # Confirm every expected source file is a readable, non-empty audio stream.
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(wav)],
-            check=True, capture_output=True, text=True, timeout=120
-        )
-        try:
-            duration = float(probe.stdout.strip())
-        except ValueError as exc:
-            raise RuntimeError(f"Demucs produced an unreadable {stem} stem for {track.name}.") from exc
-        if duration <= 0:
-            raise RuntimeError(f"Demucs produced an empty {stem} stem for {track.name}.")
-        destination = track_dir / f"{safe_track_name(track.name)}_{stem}.{output_format}"
-        if output_format == "wav":
-            shutil.copy2(wav, destination)
-        else:
-            subprocess.run(
-                ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wav),
-                 "-codec:a", "libmp3lame", "-q:a", "2", str(destination)],
-                check=True, timeout=3600
-            )
-        if not destination.is_file() or destination.stat().st_size <= 44:
-            raise RuntimeError(f"The exported {stem} stem is empty for {track.name}.")
-        found += 1
-    if missing or found != len(STEMS):
+
+        destination = track_dir / f"{safe_track_name(track.name)}_{stem}.wav"
+        # Keep a lossless, timeline-aligned WAV as the Engineering Room master.
+        # Use 24-bit PCM where it fits the private-storage object limit; long
+        # sessions fall back to 16-bit PCM, then 44.1 kHz 16-bit if necessary.
+        encodings = [
+            (48000, "pcm_s24le"),
+            (48000, "pcm_s16le"),
+            (44100, "pcm_s16le"),
+        ]
+        selected_rate = None
+        selected_codec = None
+        for sample_rate, codec in encodings:
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(demucs_wav),
+                "-map", "0:a:0", "-af", "aresample=48000:async=1:first_pts=0,apad",
+                "-t", f"{source_duration:.6f}", "-ac", "2", "-ar", str(sample_rate),
+                "-c:a", codec, str(destination)
+            ], check=True, timeout=3600)
+            if destination.is_file() and destination.stat().st_size <= 47 * 1024 * 1024:
+                selected_rate, selected_codec = sample_rate, codec
+                break
+        if selected_rate is None:
+            raise RuntimeError(f"The aligned WAV for {stem} on {track.name} exceeds the safe private-storage size limit.")
+        if destination.stat().st_size <= 44:
+            raise RuntimeError(f"The exported {stem} WAV is empty for {track.name}.")
+
+        if output_format == "mp3":
+            mp3_destination = track_dir / f"{safe_track_name(track.name)}_{stem}.mp3"
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(destination),
+                "-map", "0:a:0", "-codec:a", "libmp3lame", "-b:a", "320k",
+                str(mp3_destination)
+            ], check=True, timeout=3600)
+            if not mp3_destination.is_file() or mp3_destination.stat().st_size <= 44:
+                raise RuntimeError(f"The MP3 preview for {stem} on {track.name} is empty.")
+
+        metrics = inspect_stem(track, destination, stem, track.name)
+        metrics["export_codec"] = selected_codec
+        metrics["export_size_bytes"] = destination.stat().st_size
+        stem_reports.append(metrics)
+        log.info("Stem QC %s / %s: status=%s rms=%s dBFS gaps=%s",
+                 track.name, stem, metrics["status"], metrics["rms_dbfs"],
+                 len(metrics["possible_dropout_regions"]))
+
+    if missing or len(stem_reports) != len(STEMS):
         raise RuntimeError(
-            f"Demucs did not return all six stems for {track.name}; missing: "
-            + (", ".join(missing) if missing else "unknown output")
+            f"Demucs did not return all six usable stems for {track.name}; missing: "
+            + (", ".join(missing) if missing else "one or more exports failed")
         )
+    return stem_reports
 
 
 def make_archive(work):
@@ -280,10 +311,63 @@ def handle_job(job):
         output_dir.mkdir()
         model = job.get("model") or MODEL_DEFAULT
         output_format = "mp3" if job.get("outputFormat") == "mp3" else "wav"
+        stem_qc_results = []
         for index, track in enumerate(tracks, start=1):
-            progress = 20 + int((index - 1) / max(1, len(tracks)) * 55)
-            api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": progress, "message": f"Separating track {index} of {len(tracks)} with CPU Demucs."})
-            process_track(track, output_dir, model, output_format, work, index, len(tracks))
+            progress = 20 + int((index - 1) / max(1, len(tracks)) * 50)
+            api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": progress, "message": f"Separating and engineering-checking track {index} of {len(tracks)}."})
+            stem_qc_results.extend(process_track(track, output_dir, model, output_format, work, index, len(tracks)))
+
+        # Attach per-stem signal diagnostics to the same report consumed by the
+        # Separation page and Engineering Room. Possible dropouts are never
+        # silently filled; every issue is visible in the engineer rework queue.
+        stem_issues = []
+        for item in stem_qc_results:
+            for flag in item.get("flags", []):
+                stem_issues.append({
+                    "file": f"{item['track']} — {item['stem']}",
+                    "severity": flag.get("severity", "review"),
+                    "issue": flag.get("issue", "Stem quality check"),
+                    "action": flag.get("action", "Audition this stem against the original."),
+                    "regions": flag.get("regions", []),
+                })
+        studio_report["stem_qc"] = {
+            "schema_version": "1.0",
+            "automatic_checks_complete": True,
+            "analysis_rate_hz": 11025,
+            "stem_count": len(stem_qc_results),
+            "pass_count": sum(1 for item in stem_qc_results if item["status"] == "PASS"),
+            "review_count": sum(1 for item in stem_qc_results if item["status"] != "PASS"),
+            "stems": stem_qc_results,
+            "limitations": [
+                "A possible dropout is a signal-level warning, not proof that an instrument should be present in that section.",
+                "AI separation cannot recover a performance or instrument that is absent from the source.",
+                "Automatic analysis cannot certify phase, musical quality, intelligibility or artistic balance."
+            ]
+        }
+        studio_report.setdefault("rework_queue", []).extend(stem_issues)
+        qc_dir = work / "pack" / "STEM-Studio-Session" / "Quality-Control"
+        qc_dir.mkdir(parents=True, exist_ok=True)
+        (qc_dir / "separated-stem-qc.json").write_text(
+            __import__("json").dumps(studio_report["stem_qc"], indent=2), encoding="utf-8"
+        )
+        qc_lines = [
+            "SEPARATED STEM SIGNAL CHECK",
+            f"Stems checked: {len(stem_qc_results)}",
+            f"Passed: {studio_report['stem_qc']['pass_count']}",
+            f"Needs review: {studio_report['stem_qc']['review_count']}",
+            "",
+        ]
+        for item in stem_qc_results:
+            qc_lines.append(
+                f"{item['track']} / {item['stem']}: {item['status']} | "
+                f"RMS {item['rms_dbfs']} dBFS | peak {item['sample_peak_dbfs']} dBFS | "
+                f"near-silence {item['near_silence_percent']}% | "
+                f"possible gaps {len(item['possible_dropout_regions'])}"
+            )
+            for flag in item.get("flags", []):
+                qc_lines.append(f"  - {flag['severity'].upper()}: {flag['issue']} — {flag['action']}")
+        (qc_dir / "separated-stem-qc.txt").write_text("\\n".join(qc_lines) + "\\n", encoding="utf-8")
+
         write_mixdown_handoff(tracks, work, model, output_format)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 82, "message": "Separation finished. DAW handoff manifest and engineering reports prepared."})
         archive_path = make_archive(work)
