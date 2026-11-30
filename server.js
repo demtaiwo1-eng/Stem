@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { randomUUID, timingSafeEqual } = require('node:crypto');
+const { randomUUID, timingSafeEqual, scryptSync, randomBytes, createHash } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 const { Pool } = require('pg');
 const archiver = require('archiver');
@@ -584,6 +584,93 @@ app.get('/api/jobs/:id/download', asyncRoute(async (req, res) => {
   }
 }));
 
+
+// Private studio projects: PostgreSQL metadata + private S3-compatible audio objects.
+// Authentication uses opaque bearer sessions; project queries are always owner-scoped.
+const studioUpload = multer({ dest: TMP_DIR, limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024, files: 40 } });
+const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
+function studioAuth(req, res, next) {
+  const token = String(req.get('authorization') || '').replace(/^Bearer\\s+/i, '');
+  if (!token || token.length < 32) return res.status(401).json({ error: 'Sign in to your STEM test account to access saved projects.' });
+  pool.query("SELECT u.id, u.username FROM public.stem_users u JOIN public.stem_sessions s ON s.user_id=u.id WHERE s.token_hash=$1 AND s.expires_at>NOW()", [sha256(token)])
+    .then(result => {
+      if (!result.rows[0]) return res.status(401).json({ error: 'Your STEM session expired. Please sign in again.' });
+      req.stemUser = result.rows[0]; next();
+    }).catch(next);
+}
+app.post('/api/auth/login', asyncRoute(async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  if (!username || !password) return res.status(400).json({ error: 'Enter your username and password.' });
+  const result = await pool.query('SELECT id, username, password_salt, password_hash FROM public.stem_users WHERE lower(username)=lower($1)', [username]);
+  const user = result.rows[0];
+  if (!user) return res.status(401).json({ error: 'Incorrect username or password.' });
+  const supplied = scryptSync(password, user.password_salt, 64);
+  const expected = Buffer.from(user.password_hash, 'hex');
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return res.status(401).json({ error: 'Incorrect username or password.' });
+  const token = randomBytes(32).toString('base64url');
+  await pool.query('INSERT INTO public.stem_sessions (user_id, token_hash, expires_at) VALUES ($1,$2,NOW()+INTERVAL \'7 days\')', [user.id, sha256(token)]);
+  res.json({ token, user: { username: user.username }, expiresIn: 604800 });
+}));
+app.post('/api/auth/logout', studioAuth, asyncRoute(async (req, res) => {
+  const token = String(req.get('authorization') || '').replace(/^Bearer\\s+/i, '');
+  await pool.query('DELETE FROM public.stem_sessions WHERE token_hash=$1', [sha256(token)]);
+  res.json({ ok: true });
+}));
+app.get('/api/studio/projects', studioAuth, asyncRoute(async (req, res) => {
+  const result = await pool.query('SELECT id, name, created_at, updated_at, metadata FROM public.stem_projects WHERE owner_id=$1 ORDER BY updated_at DESC LIMIT 100', [req.stemUser.id]);
+  res.json({ projects: result.rows.map(row => ({ id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at, trackCount: Array.isArray(row.metadata?.tracks) ? row.metadata.tracks.length : 0 })) });
+}));
+app.post('/api/studio/projects', studioAuth, studioUpload.array('assets', 40), asyncRoute(async (req, res) => {
+  const id = randomUUID();
+  const name = String(req.body?.name || 'Untitled session').trim().slice(0, 80) || 'Untitled session';
+  let metadata;
+  try { metadata = JSON.parse(String(req.body?.metadata || '{}')); }
+  catch (_) { return res.status(400).json({ error: 'Project settings are not valid JSON.' }); }
+  if (!metadata || typeof metadata !== 'object' || !Array.isArray(metadata.tracks)) return res.status(400).json({ error: 'Project track settings are missing.' });
+  const files = req.files || [];
+  if (!files.length || files.length !== metadata.tracks.length) return res.status(400).json({ error: 'Every project track must include its audio file. Nothing was saved.' });
+  const client = await pool.connect();
+  const uploadedKeys = [];
+  try {
+    const assets = [];
+    for (let i=0;i<files.length;i++) {
+      const file=files[i];
+      const key='studio-projects/'+req.stemUser.id+'/'+id+'/'+String(i).padStart(3,'0')+'-'+safeName(file.originalname);
+      await uploadFile(key,file.path,file.mimetype||'application/octet-stream');
+      uploadedKeys.push(key);
+      assets.push({ key, fileName:safeName(file.originalname), contentType:file.mimetype||'application/octet-stream', sizeBytes:file.size, trackIndex:i });
+    }
+    await client.query('BEGIN');
+    await client.query('INSERT INTO public.stem_projects (id, owner_id, name, metadata) VALUES ($1,$2,$3,$4)', [id,req.stemUser.id,name,{...metadata,assets}]);
+    for (const asset of assets) await client.query('INSERT INTO public.stem_project_assets (project_id, owner_id, object_key, file_name, content_type, size_bytes, track_index) VALUES ($1,$2,$3,$4,$5,$6,$7)',[id,req.stemUser.id,asset.key,asset.fileName,asset.contentType,asset.sizeBytes,asset.trackIndex]);
+    await client.query('COMMIT');
+    res.status(201).json({ id, name, trackCount: assets.length, savedAt: new Date().toISOString() });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    await Promise.all(uploadedKeys.map(key=>s3.send(new DeleteObjectCommand({Bucket:BUCKET,Key:key})).catch(()=>{})));
+    throw error;
+  } finally {
+    client.release();
+    await Promise.all(files.map(file=>fs.promises.rm(file.path,{force:true}).catch(()=>{})));
+  }
+}));
+app.get('/api/studio/projects/:id', studioAuth, asyncRoute(async (req,res) => {
+  const result=await pool.query('SELECT id,name,metadata,created_at,updated_at FROM public.stem_projects WHERE id=$1 AND owner_id=$2',[req.params.id,req.stemUser.id]);
+  const project=result.rows[0];
+  if(!project)return res.status(404).json({error:'Saved project not found.'});
+  const assets=await pool.query('SELECT object_key,file_name,content_type,size_bytes,track_index FROM public.stem_project_assets WHERE project_id=$1 AND owner_id=$2 ORDER BY track_index',[project.id,req.stemUser.id]);
+  const signed=await Promise.all(assets.rows.map(async a=>({...a,downloadUrl:await getSignedUrl(s3,new GetObjectCommand({Bucket:BUCKET,Key:a.object_key}),{expiresIn:900})})));
+  res.json({id:project.id,name:project.name,metadata:project.metadata,assets:signed,createdAt:project.created_at,updatedAt:project.updated_at});
+}));
+app.delete('/api/studio/projects/:id', studioAuth, asyncRoute(async (req,res) => {
+  const assets=await pool.query('SELECT object_key FROM public.stem_project_assets WHERE project_id=$1 AND owner_id=$2',[req.params.id,req.stemUser.id]);
+  const removed=await pool.query('DELETE FROM public.stem_projects WHERE id=$1 AND owner_id=$2 RETURNING id',[req.params.id,req.stemUser.id]);
+  if(!removed.rowCount)return res.status(404).json({error:'Saved project not found.'});
+  await Promise.all(assets.rows.map(a=>s3.send(new DeleteObjectCommand({Bucket:BUCKET,Key:a.object_key})).catch(error=>console.error('Project asset cleanup failed:',error.message))));
+  res.json({ok:true});
+}));
+
 app.use((err, _req, res, _next) => {
   console.error('STEM API error:', err.message);
   // A browser may cancel or time out a large download. Do not try to write a
@@ -634,6 +721,33 @@ async function start() {
   await pool.query("UPDATE public.stem_jobs SET status = 'failed', progress = 100, message = 'This older job used the retired hosted processor. Submit it again using free Demucs processing.', error = COALESCE(error, 'Previous hosted processor is no longer active.'), updated_at = NOW() WHERE processor = 'legacy' AND status IN ('queued','processing')");
   await pool.query('CREATE INDEX IF NOT EXISTS stem_jobs_parent_job_idx ON public.stem_jobs (parent_job_id) WHERE parent_job_id IS NOT NULL');
   await pool.query('CREATE INDEX IF NOT EXISTS stem_jobs_status_created_idx ON public.stem_jobs (status, created_at)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS public.stem_users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), username TEXT NOT NULL UNIQUE,
+    password_salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS public.stem_sessions (
+    id BIGSERIAL PRIMARY KEY, user_id UUID NOT NULL REFERENCES public.stem_users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS stem_sessions_expiry_idx ON public.stem_sessions (expires_at)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS public.stem_projects (
+    id UUID PRIMARY KEY, owner_id UUID NOT NULL REFERENCES public.stem_users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS public.stem_project_assets (
+    id BIGSERIAL PRIMARY KEY, project_id UUID NOT NULL REFERENCES public.stem_projects(id) ON DELETE CASCADE,
+    owner_id UUID NOT NULL REFERENCES public.stem_users(id) ON DELETE CASCADE,
+    object_key TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, content_type TEXT NOT NULL,
+    size_bytes BIGINT NOT NULL, track_index INTEGER NOT NULL
+  )`);
+  // Seed the requested disposable test account; password is stored only as a salted scrypt hash.
+  const testUser = process.env.STEM_TEST_USERNAME || 'Abcdefghij';
+  const testPass = process.env.STEM_TEST_PASSWORD || '1234567890';
+  const testSalt = randomBytes(16).toString('hex');
+  const testHash = scryptSync(testPass, testSalt, 64).toString('hex');
+  await pool.query(`INSERT INTO public.stem_users (username,password_salt,password_hash) VALUES ($1,$2,$3)
+    ON CONFLICT (username) DO NOTHING`, [testUser,testSalt,testHash]);
   await pool.query('CREATE TABLE IF NOT EXISTS public.stem_worker_heartbeats (worker_id TEXT PRIMARY KEY, last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
   app.listen(PORT, '0.0.0.0', () => { console.log('STEM free Demucs API listening on ' + PORT); });
 
