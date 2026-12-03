@@ -439,6 +439,14 @@ def main():
         raise SystemExit("STEM_API_BASE must be an HTTPS URL.")
     obtain_oidc_token()
     log.info("STEM worker authenticated to the Supabase API; private Storage uploads use short-lived Auth sessions.")
+    # Register the worker on every scheduled poll, even when the queue is empty.
+    # Without this startup heartbeat, the health endpoint incorrectly reports an
+    # idle-but-healthy scheduled worker as offline.
+    try:
+        api("POST", "/api/worker/heartbeat", timeout=20)
+        log.info("STEM worker heartbeat registered.")
+    except Exception:
+        log.warning("Initial STEM worker heartbeat failed; job claiming will still be attempted.")
     one_shot = os.getenv("STEM_ONESHOT", "0").lower() in {"1", "true", "yes"}
     if one_shot:
         max_jobs = max(1, int(os.getenv("STEM_MAX_JOBS_PER_RUN", "3")))
