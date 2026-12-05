@@ -38,8 +38,10 @@ jobs:
       - name: Cache Demucs model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/torch
-          key: stem-demucs-htdemucs-6s-cpu-v2
+          path: |
+            ~/.cache/torch
+            ~/.cache/audio-separator
+          key: stem-audio-models-cpu-v3
           restore-keys: |
             stem-demucs-
 
@@ -114,6 +116,7 @@ jobs:
           STEM_STORAGE_URL: https://eixzrtqqosbyyxxbpvjp.storage.supabase.co
           STEM_SUPABASE_ANON_KEY: sb_publishable_g87GblqXdWCxKLbxkI6i6w_Tn_En2sR
           STEM_MODEL: htdemucs_6s
+          AUDIO_SEPARATOR_MODEL_DIR: ~/.cache/audio-separator
           STEM_CPU_THREADS: "2"
           STEM_ONESHOT: "1"
           STEM_MAX_JOBS_PER_RUN: "3"
