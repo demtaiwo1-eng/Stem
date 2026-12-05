@@ -105,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           audio-separator --list_models --list_limit 1000 > /tmp/stem-audio-separator-models.txt
-          grep -F "UVR-DeEcho-DeReverb.pth" /tmp/stem-audio-separator-models.txt
+          grep -F "UVR-De-Reverb-aufr33-jarredou.pth" /tmp/stem-audio-separator-models.txt
           grep -F "UVR_MDXNET_KARA_2.onnx" /tmp/stem-audio-separator-models.txt
 
       - name: Preflight PyTorch audio output
