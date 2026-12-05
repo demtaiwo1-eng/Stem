@@ -20,7 +20,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: stem-free-cpu-worker
+  group: stem-free-cpu-worker-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
 jobs:
