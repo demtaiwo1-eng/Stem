@@ -111,6 +111,8 @@ jobs:
       - name: Smoke-test pinned vocal models on synthetic audio
         if: github.event_name == 'pull_request'
         working-directory: cloud-worker
+        env:
+          AUDIO_SEPARATOR_MODEL_DIR: ~/.cache/audio-separator
         run: python test_vocal_model_smoke.py
 
       - name: Preflight PyTorch audio output
