@@ -45,9 +45,9 @@ jobs:
           path: |
             ~/.cache/torch
             ~/.cache/audio-separator
-          key: stem-audio-models-cpu-v3
+          key: stem-audio-models-cpu-v4-${{ runner.os }}-${{ hashFiles('cloud-worker/requirements.txt') }}
           restore-keys: |
-            stem-demucs-
+            stem-audio-models-cpu-v4-${{ runner.os }}-
 
       - name: Install audio system dependencies
         run: |
