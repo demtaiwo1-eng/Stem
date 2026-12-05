@@ -263,7 +263,7 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
     )
 
     # Stage one separates the combined vocal stem into a dry vocal reference
-    # and its reverb return. The original Demucs vocals.wav remains untouched.
+    # and its reverb/residual return. The original Demucs vocals.wav remains untouched.
     separator.load_model(model_filename=VOCAL_LAYER_MODELS["dereverb"])
     verify_vocal_model(model_dir, VOCAL_LAYER_MODELS["dereverb"])
     raw_dry, raw_reverb = separator.separate(str(vocal_path))
