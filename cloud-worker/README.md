@@ -43,6 +43,8 @@ The specialist outputs are model estimates, not guaranteed isolated singers or p
 - Worker heartbeat: `public.stem_worker_heartbeats`.
 - Worker timeout: 350 minutes per GitHub Actions run.
 
+A push to a worker path or a manual workflow dispatch also starts a queue-drain run. The production upload API currently reports that its optional dispatch secret is absent, so this operational trigger is being used to validate queued uploads while that secret is configured.
+
 The API can dispatch the worker immediately when its optional Edge Function secret `GITHUB_WORKFLOW_TOKEN` is configured with a GitHub token that has Actions write access to `demtaiwo1-eng/Stem`. If that secret is absent, the API still accepts the upload and leaves it queued for the scheduled five-minute worker poll. The current production API reports `missing_dispatch_secret`, so immediate dispatch is not configured; scheduled processing is the fallback.
 
 ## Model files and licensing
