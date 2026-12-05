@@ -222,18 +222,18 @@ def resolve_vocal_pair(output_files, first_role, second_role):
         )
     names = [path.stem.lower().replace("-", "_").replace(" ", "_") for path in paths]
 
-    def find_role(tokens):
+    def find_role(tokens, exclude=None):
         for index, name in enumerate(names):
-            if any(token in name for token in tokens):
+            if index != exclude and any(token in name for token in tokens):
                 return index
         return None
 
     if first_role == "dry":
         first = find_role(("no_reverb", "noreverb", "dry"))
-        second = find_role(("reverb", "wet"))
+        second = find_role(("reverb", "wet"), exclude=first)
     else:
         first = find_role(("backing", "bgv", "back_vocal", "background"))
-        second = find_role(("lead", "main_vocal", "main_vox"))
+        second = find_role(("lead", "main_vocal", "main_vox"), exclude=first)
     # The selected model's published output order is used only when filenames
     # do not expose role labels. Never silently accept duplicate role matches.
     if first is None and second is None:
@@ -262,7 +262,7 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
 
     output_dir = track_dir / "vocal-layer-models"
     output_dir.mkdir(parents=True, exist_ok=True)
-    model_dir = Path(os.getenv("AUDIO_SEPARATOR_MODEL_DIR", "/tmp/audio-separator-models"))
+    model_dir = Path(os.getenv("AUDIO_SEPARATOR_MODEL_DIR", "/tmp/audio-separator-models")).expanduser()
     model_dir.mkdir(parents=True, exist_ok=True)
     separator = Separator(
         output_dir=str(output_dir),
