@@ -117,6 +117,7 @@ jobs:
           PY
 
       - name: Claim and process queued jobs
+        if: github.event_name != 'pull_request'
         working-directory: cloud-worker
         env:
           STEM_API_BASE: https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api
