@@ -29,6 +29,14 @@ class VocalPairMappingTests(unittest.TestCase):
         self.assertEqual(backing.name, "song_backing_vocals.wav")
         self.assertEqual(lead.name, "song_lead_vocals.wav")
 
+    def test_karaoke_2_vocals_and_instrumental_are_lead_and_backing_on_vocal_input(self):
+        backing, lead = resolve_vocal_pair(
+            [Path("song_(Vocals).wav"), Path("song_(Instrumental).wav")],
+            "backing", "lead",
+        )
+        self.assertEqual(backing.name, "song_(Instrumental).wav")
+        self.assertEqual(lead.name, "song_(Vocals).wav")
+
     def test_documented_output_order_is_fallback_when_names_are_generic(self):
         first, second = resolve_vocal_pair(
             [Path("output_0.wav"), Path("output_1.wav")],
@@ -50,7 +58,7 @@ class VocalPairMappingTests(unittest.TestCase):
                 if "DeEcho" in self.current_model:
                     names = ["source_(No_Reverb).wav", "source_(Reverb).wav"]
                 else:
-                    names = ["source_(Backing_Vocals).wav", "source_(Lead_Vocals).wav"]
+                    names = ["source_(Vocals).wav", "source_(Instrumental).wav"]
                 outputs = []
                 for name in names:
                     target = self.output_dir / name
