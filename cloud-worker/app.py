@@ -209,14 +209,14 @@ def process_track(track, output_dir, model, output_format, work, index, total):
 
 
 VOCAL_LAYER_MODELS = {
-    "dereverb": "UVR-DeEcho-DeReverb.pth",
+    "dereverb": "UVR-De-Reverb-aufr33-jarredou.pth",
     "lead_backing": "UVR_MDXNET_KARA_2.onnx",
 }
 VOCAL_LAYER_STEMS = ("vocals_dry", "vocals_reverb", "lead_vocals", "backing_vocals")
 
 
 VOCAL_LAYER_MODEL_SHA256 = {
-    "UVR-DeEcho-DeReverb.pth": "e644028ec82865dc0fe082bc6fea85a43f7c71cfe375caee2da2d154aa661ee7",
+    "UVR-De-Reverb-aufr33-jarredou.pth": "fff726b0adf09f2eadc2151645557db81e1a01fe15d91f9bbbfa9b50a007f1fd",
     "UVR_MDXNET_KARA_2.onnx": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
 }
 
