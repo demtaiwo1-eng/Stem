@@ -20,12 +20,17 @@ def resolve_vocal_pair(output_files, first_role, second_role):
         first = find_role(("no_reverb", "noreverb", "dry"))
         second = find_role(("reverb", "wet"), exclude=first)
     else:
-        first = find_role(("backing", "bgv", "back_vocal", "background"))
-        second = find_role(("lead", "main_vocal", "main_vox"), exclude=first)
-    # The selected model's published output order is used only when filenames
+        # UVR-MDX-NET Karaoke 2 labels the lead output "Vocals" and the
+        # backing/harmony residual "Instrumental" when run on a vocal-only stem.
+        first = find_role(("backing", "bgv", "back_vocal", "background", "instrumental"))
+        second = find_role(("lead", "main_vocal", "main_vox", "vocals"), exclude=first)
+    # The selected model's documented output order is used only when filenames
     # do not expose role labels. Never silently accept duplicate role matches.
     if first is None and second is None:
-        first, second = 0, 1
+        if first_role == "backing":
+            first, second = 1, 0
+        else:
+            first, second = 0, 1
     elif first is None:
         first = 1 - second
     elif second is None:
