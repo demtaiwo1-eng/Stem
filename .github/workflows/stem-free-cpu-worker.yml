@@ -6,6 +6,10 @@ on:
     paths:
       - "cloud-worker/**"
       - ".github/workflows/stem-free-cpu-worker.yml"
+  pull_request:
+    paths:
+      - "cloud-worker/**"
+      - ".github/workflows/stem-free-cpu-worker.yml"
   workflow_dispatch:
   schedule:
     # Poll the queue every five minutes; a workflow-file push also starts the worker immediately.
@@ -16,7 +20,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: stem-free-cpu-worker
+  group: stem-free-cpu-worker-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
 jobs:
@@ -38,10 +42,12 @@ jobs:
       - name: Cache Demucs model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/torch
-          key: stem-demucs-htdemucs-6s-cpu-v2
+          path: |
+            ~/.cache/torch
+            ~/.cache/audio-separator
+          key: stem-audio-models-cpu-v4-${{ runner.os }}-${{ hashFiles('cloud-worker/requirements.txt') }}
           restore-keys: |
-            stem-demucs-
+            stem-audio-models-cpu-v4-${{ runner.os }}-
 
       - name: Install audio system dependencies
         run: |
@@ -91,6 +97,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Test vocal-layer role mapping
+        working-directory: cloud-worker
+        run: python -m unittest test_vocal_layers.py -v
+
+      - name: Verify configured specialist vocal models
+        run: |
+          set -euo pipefail
+          audio-separator --list_models --list_limit 1000 > /tmp/stem-audio-separator-models.txt
+          grep -F "UVR-De-Reverb-aufr33-jarredou.pth" /tmp/stem-audio-separator-models.txt
+          grep -F "UVR_MDXNET_KARA_2.onnx" /tmp/stem-audio-separator-models.txt
+
+      - name: Smoke-test pinned vocal models on synthetic audio
+        if: github.event_name == 'pull_request'
+        working-directory: cloud-worker
+        env:
+          AUDIO_SEPARATOR_MODEL_DIR: /home/runner/.cache/audio-separator
+        run: python test_vocal_model_smoke.py
+
       - name: Preflight PyTorch audio output
         run: |
           python - <<'PY'
@@ -107,6 +131,7 @@ jobs:
           PY
 
       - name: Claim and process queued jobs
+        if: github.event_name != 'pull_request'
         working-directory: cloud-worker
         env:
           STEM_API_BASE: https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api
@@ -114,6 +139,7 @@ jobs:
           STEM_STORAGE_URL: https://eixzrtqqosbyyxxbpvjp.storage.supabase.co
           STEM_SUPABASE_ANON_KEY: sb_publishable_g87GblqXdWCxKLbxkI6i6w_Tn_En2sR
           STEM_MODEL: htdemucs_6s
+          AUDIO_SEPARATOR_MODEL_DIR: /home/runner/.cache/audio-separator
           STEM_CPU_THREADS: "2"
           STEM_ONESHOT: "1"
           STEM_MAX_JOBS_PER_RUN: "3"

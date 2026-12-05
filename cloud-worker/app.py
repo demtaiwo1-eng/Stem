@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import shutil
@@ -14,6 +15,7 @@ import torch
 
 from studio_session import build_studio_session, write_mixdown_handoff
 from stem_qc import inspect_stem, probe_audio
+from vocal_layers import resolve_vocal_pair
 
 API_BASE = os.environ["STEM_API_BASE"].rstrip("/")
 TOKEN = ""
@@ -205,6 +207,119 @@ def process_track(track, output_dir, model, output_format, work, index, total):
     return stem_reports
 
 
+
+VOCAL_LAYER_MODELS = {
+    "dereverb": "UVR-De-Reverb-aufr33-jarredou.pth",
+    "lead_backing": "UVR_MDXNET_KARA_2.onnx",
+}
+VOCAL_LAYER_STEMS = ("vocals_dry", "vocals_reverb", "lead_vocals", "backing_vocals")
+
+
+VOCAL_LAYER_MODEL_SHA256 = {
+    "UVR-De-Reverb-aufr33-jarredou.pth": "fff726b0adf09f2eadc2151645557db81e1a01fe15d91f9bbbfa9b50a007f1fd",
+    "UVR_MDXNET_KARA_2.onnx": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+}
+
+
+def verify_vocal_model(model_dir, model_filename):
+    expected = VOCAL_LAYER_MODEL_SHA256[model_filename]
+    matches = list(model_dir.rglob(model_filename))
+    if not matches:
+        raise RuntimeError(f"Vocal model {model_filename} was not found in the configured model cache.")
+    digest = hashlib.sha256()
+    with matches[0].open("rb") as model_file:
+        for chunk in iter(lambda: model_file.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    if actual != expected:
+        raise RuntimeError(f"Vocal model checksum mismatch for {model_filename}; refusing unverified weights.")
+    log.info("Verified vocal model %s SHA-256 %s", model_filename, actual)
+
+
+def _resolve_separator_output(value, output_dir):
+    path = Path(value)
+    if not path.is_absolute():
+        path = output_dir / path
+    if not path.is_file() or path.stat().st_size <= 44:
+        raise RuntimeError(f"Vocal separator returned a missing or empty file: {path.name}")
+    return path
+
+
+def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_format):
+    """Add dry/reverb and lead/backing layers without modifying Demucs' six stems."""
+    from audio_separator.separator import Separator
+
+    # Keep model intermediates outside pack/ so the customer ZIP contains
+    # only the six primary stems, the four final vocal layers and source assets.
+    output_dir = track_dir.parent.parent / "vocal-layer-models" / track_dir.name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_dir = Path(os.getenv("AUDIO_SEPARATOR_MODEL_DIR", "/tmp/audio-separator-models")).expanduser()
+    model_dir.mkdir(parents=True, exist_ok=True)
+    separator = Separator(
+        output_dir=str(output_dir),
+        output_format="WAV",
+        sample_rate=44100,
+        model_file_dir=str(model_dir),
+    )
+
+    # Stage one separates the combined vocal stem into a dry vocal reference
+    # and its reverb/residual return. The original Demucs vocals.wav remains untouched.
+    separator.load_model(model_filename=VOCAL_LAYER_MODELS["dereverb"])
+    verify_vocal_model(model_dir, VOCAL_LAYER_MODELS["dereverb"])
+    raw_dry, raw_reverb = separator.separate(str(vocal_path))
+    dry_path, reverb_path = resolve_vocal_pair(
+        [_resolve_separator_output(x, output_dir) for x in (raw_dry, raw_reverb)],
+        "dry", "reverb"
+    )
+
+    # Stage two splits the dry vocal into backing and lead performances.
+    separator.load_model(model_filename=VOCAL_LAYER_MODELS["lead_backing"])
+    verify_vocal_model(model_dir, VOCAL_LAYER_MODELS["lead_backing"])
+    raw_backing, raw_lead = separator.separate(str(dry_path))
+    backing_path, lead_path = resolve_vocal_pair(
+        [_resolve_separator_output(x, output_dir) for x in (raw_backing, raw_lead)],
+        "backing", "lead"
+    )
+
+    sources = {
+        "vocals_dry": dry_path,
+        "vocals_reverb": reverb_path,
+        "lead_vocals": lead_path,
+        "backing_vocals": backing_path,
+    }
+    reports = []
+    safe_name = safe_track_name(track.name)
+    for stem, source in sources.items():
+        destination = track_dir / f"{safe_name}_{stem}.wav"
+        # Keep each layer sample-aligned to the source track. Use the highest
+        # common stereo PCM rate that stays below Supabase's 50 MiB object cap.
+        selected_rate = None
+        for sample_rate in (48000, 44100, 32000, 24000, 22050, 16000, 12000, 8000):
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(source),
+                "-map", "0:a:0", "-af", f"aresample={sample_rate}:async=1:first_pts=0,apad",
+                "-t", f"{source_duration:.6f}", "-ac", "2", "-ar", str(sample_rate),
+                "-c:a", "pcm_s16le", str(destination)
+            ], check=True, timeout=3600)
+            if destination.is_file() and 44 < destination.stat().st_size <= 47 * 1024 * 1024:
+                selected_rate = sample_rate
+                break
+        if selected_rate is None:
+            raise RuntimeError(f"Could not export {stem} within the private 50 MiB storage limit.")
+        report = inspect_stem(vocal_path, destination, stem, track.name)
+        report["role"] = {
+            "lead_vocals": "lead",
+            "backing_vocals": "backing",
+            "vocals_dry": "full",
+            "vocals_reverb": "full",
+        }[stem]
+        report["sample_rate_hz"] = selected_rate
+        report["alignment"] = "source-start; duration-locked"
+        report["file_name"] = destination.name
+        reports.append(report)
+        log.info("Vocal layer QC %s / %s: %s", track.name, stem, report["status"])
+    return reports
+
 def make_archive(work):
     archive_path = work / "STEM-results.zip"
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
@@ -313,10 +428,40 @@ def handle_job(job):
         model = job.get("model") or MODEL_DEFAULT
         output_format = "mp3" if job.get("outputFormat") == "mp3" else "wav"
         stem_qc_results = []
+        vocal_layer_results = []
+        vocal_layer_failures = []
         for index, track in enumerate(tracks, start=1):
             progress = 20 + int((index - 1) / max(1, len(tracks)) * 50)
             api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": progress, "message": f"Separating and engineering-checking track {index} of {len(tracks)}."})
-            stem_qc_results.extend(process_track(track, output_dir, model, output_format, work, index, len(tracks)))
+            track_stems = process_track(track, output_dir, model, output_format, work, index, len(tracks))
+            stem_qc_results.extend(track_stems)
+
+            # Run the specialist vocal pass only when the original Demucs vocal
+            # stem contains a usable signal. A failure here must never discard
+            # the six already-created and validated primary stems.
+            vocal_qc = next((item for item in track_stems if item.get("stem") == "vocals"), None)
+            vocal_file = work / "pack" / safe_track_name(track.name) / f"{safe_track_name(track.name)}_vocals.wav"
+            if vocal_file.is_file() and vocal_qc and float(vocal_qc.get("rms_dbfs", -120)) > -72:
+                try:
+                    api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 72, "message": f"Extracting lead, backing, dry and reverb vocal layers from track {index} of {len(tracks)}."})
+                    vocal_layer_results.extend(process_vocal_layers(
+                        vocal_file, track, vocal_file.parent, probe_audio(track)["duration_seconds"], output_format
+                    ))
+                except Exception as exc:
+                    # Do not expose a misleading partial layer set if one of the
+                    # four exports or its QC check fails.
+                    for layer_stem in VOCAL_LAYER_STEMS:
+                        partial = vocal_file.parent / f"{safe_track_name(track.name)}_{layer_stem}.wav"
+                        if partial.exists():
+                            partial.unlink()
+                    log.exception("Specialist vocal extraction failed for %s; retaining all six primary stems.", track.name)
+                    vocal_layer_failures.append({"track": track.name, "status": "FAILED", "reason": str(exc)[:500]})
+            else:
+                vocal_layer_failures.append({
+                    "track": track.name,
+                    "status": "SKIPPED",
+                    "reason": "The Demucs vocal stem was missing or did not contain enough signal for a reliable second-stage pass."
+                })
 
         # Attach per-stem signal diagnostics to the same report consumed by the
         # Separation page and Engineering Room. Possible dropouts are never
@@ -331,6 +476,19 @@ def handle_job(job):
                     "action": flag.get("action", "Audition this stem against the original."),
                     "regions": flag.get("regions", []),
                 })
+        studio_report["vocal_layers"] = {
+            "schema_version": "1.0",
+            "model_pipeline": list(VOCAL_LAYER_MODELS.values()),
+            "status": ("PARTIAL" if vocal_layer_failures else "COMPLETED") if vocal_layer_results else ("SKIPPED" if vocal_layer_failures else "NOT_RUN"),
+            "layer_count": len(vocal_layer_results),
+            "layers": vocal_layer_results,
+            "unavailable_tracks": vocal_layer_failures,
+            "limitations": [
+                "Lead/backing, dry/reverb separation is model-estimated and may contain bleed or artifacts.",
+                "These are additional alternatives derived from the combined Demucs vocal stem; the original vocals stem is preserved.",
+                "The dry/reverb and lead/backing outputs are alternate decompositions and should not all be summed together by default."
+            ]
+        }
         studio_report["stem_qc"] = {
             "schema_version": "1.0",
             "automatic_checks_complete": True,
@@ -388,14 +546,27 @@ def handle_job(job):
         for stem_file in sorted((work / "pack").rglob("*")):
             if not stem_file.is_file() or stem_file.suffix.lower() not in {".wav", ".mp3"}:
                 continue
-            stem_name = stem_file.stem.rsplit("_", 1)[-1].lower()
-            if stem_name not in STEMS:
+            stem_basename = stem_file.stem.lower()
+            stem_name = next(
+                (name for name in VOCAL_LAYER_STEMS if stem_basename.endswith("_" + name)),
+                stem_basename.rsplit("_", 1)[-1]
+            )
+            if stem_name not in STEMS and stem_name not in VOCAL_LAYER_STEMS:
                 continue
             content_type = "audio/mpeg" if stem_file.suffix.lower() == ".mp3" else "audio/wav"
             object_key = upload_result_file(job_id, stem_file, content_type)
+            role = {
+                "lead_vocals": "lead",
+                "backing_vocals": "backing",
+                "vocals_dry": "full",
+                "vocals_reverb": "full",
+            }.get(stem_name)
             manifest_files.append({
                 "track": stem_file.parent.name,
                 "stem": stem_name,
+                "role": role,
+                "category": "vocals" if stem_name in VOCAL_LAYER_STEMS else None,
+                "alignment": "source-start; duration-locked" if stem_name in VOCAL_LAYER_STEMS else "source-start; duration-locked",
                 "fileName": stem_file.name,
                 "key": object_key,
                 "sizeBytes": stem_file.stat().st_size,

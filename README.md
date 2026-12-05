@@ -70,6 +70,24 @@ Demucs produces estimates, not original multitrack recordings. Bleed and artifac
 Before public launch, add user authentication, per-user job authorization, upload quotas, retention and cleanup policies, rate limiting, and abuse protection. CORS is not authentication. Keep the Neon bucket private and all secrets on the server.
 
 
+
+## Specialist vocal layer extraction
+
+After the six original `htdemucs_6s` stems have been created and validated, the worker runs an additional CPU vocal pass on the combined `vocals` stem. It uses the open-source `audio-separator` pipeline with a de-reverb model followed by the UVR-MDX-NET Karaoke 2 model.
+
+When the models complete successfully, the result pack includes four additional aligned WAV tracks per source:
+- `vocals_dry` — vocal estimate with reverb reduced;
+- `vocals_reverb` — estimated reverb/residual return;
+- `lead_vocals` — estimated lead/main vocal;
+- `backing_vocals` — estimated backing vocal.
+
+
+The vocal model files are checksum-verified before inference. The selected public mirrors identify the UVR De-Reverb and UVR-MDX-NET Karaoke 2 model files as MIT-licensed; their SHA-256 values are pinned in the worker. A mirror's licence label is not a substitute for confirming the original model authors' terms and provenance before commercial distribution.
+
+These are alternative model estimates derived from the combined vocal stem. They can contain bleed and artifacts and are not guaranteed to isolate every singer, harmony, double, ad-lib or effect. The dry/reverb pair and lead/backing pair are different decompositions; do not sum all four together by default. The original six Demucs stems are never overwritten. If the specialist pass fails or the vocal stem is too quiet, the six primary stems still complete and the report records the unavailable vocal layers.
+
+The Engineering Room imports the new files as separate vocal tracks, labels lead and backing roles, aligns each file to the source start and exposes the normal timeline editing, mute/solo, effects, cloud-save and per-file download controls. CPU inference is slower than the primary Demucs pass; model weights are cached between GitHub Actions runs.
+
 ## Pro studio session workflow
 
 STEM now has a ZIP-session preparation and engineering-review workflow. A production ZIP can contain multiple audio tracks plus supported MIDI, text, PDF, XML/JSON/CSV and common DAW session reference files. The worker inventories audio, measures EBU R128 loudness/true-peak diagnostics, preserves supported project assets, and runs Demucs separation on the supplied audio tracks.
