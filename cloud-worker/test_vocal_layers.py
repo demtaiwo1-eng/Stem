@@ -63,10 +63,10 @@ class VocalPairMappingTests(unittest.TestCase):
                 self.current_model = model_filename
 
             def separate(self, input_path):
-                if "DeEcho" in self.current_model:
+                if "De-Reverb" in self.current_model:
                     names = ["source_(Vocals).wav", "source_(Instrumental).wav"]
                 else:
-                    names = ["source_(Vocals).wav", "source_(Instrumental).wav"]
+                    names = ["dry_(Vocals).wav", "dry_(Instrumental).wav"]
                 outputs = []
                 for name in names:
                     target = self.output_dir / name
