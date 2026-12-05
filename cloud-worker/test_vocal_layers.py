@@ -96,7 +96,7 @@ class VocalPairMappingTests(unittest.TestCase):
                 app, "inspect_stem", side_effect=lambda source, target, stem, track: {
                     "track": track, "stem": stem, "status": "PASS"
                 }
-            ):
+            ), patch.object(app, "verify_vocal_model", return_value=None):
                 reports = app.process_vocal_layers(
                     vocal_source, Path("source_song.wav"), track_dir, 12.0, "wav"
                 )
