@@ -94,6 +94,7 @@ class VocalPairMappingTests(unittest.TestCase):
             self.assertEqual({item.name for item in track_dir.glob("*.wav")} - {vocal_source.name}, expected)
             self.assertEqual(len(reports), 4)
             self.assertTrue(all(item["alignment"] == "source-start; duration-locked" for item in reports))
+            self.assertTrue((root / "vocal-layer-models" / "source_song").exists())
             self.assertFalse((root / "pack" / "source_song" / "vocal-layer-models").exists())
 
     def test_unexpected_output_count_is_rejected(self):
