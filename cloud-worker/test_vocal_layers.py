@@ -21,6 +21,14 @@ class VocalPairMappingTests(unittest.TestCase):
         self.assertEqual(dry.name, "song_vocals_no_reverb.wav")
         self.assertEqual(wet.name, "song_vocals_reverb.wav")
 
+    def test_de_reverb_vocals_and_instrumental_are_dry_and_reverb(self):
+        dry, reverb = resolve_vocal_pair(
+            [Path("song_(Vocals).wav"), Path("song_(Instrumental).wav")],
+            "dry", "reverb",
+        )
+        self.assertEqual(dry.name, "song_(Vocals).wav")
+        self.assertEqual(reverb.name, "song_(Instrumental).wav")
+
     def test_lead_and_backing_outputs_are_classified_by_name(self):
         backing, lead = resolve_vocal_pair(
             [Path("song_lead_vocals.wav"), Path("song_backing_vocals.wav")],
@@ -56,7 +64,7 @@ class VocalPairMappingTests(unittest.TestCase):
 
             def separate(self, input_path):
                 if "DeEcho" in self.current_model:
-                    names = ["source_(No_Reverb).wav", "source_(Reverb).wav"]
+                    names = ["source_(Vocals).wav", "source_(Instrumental).wav"]
                 else:
                     names = ["source_(Vocals).wav", "source_(Instrumental).wav"]
                 outputs = []
