@@ -73,13 +73,16 @@ Before public launch, add user authentication, per-user job authorization, uploa
 
 ## Specialist vocal layer extraction
 
-After the six original `htdemucs_6s` stems have been created and validated, the worker runs an additional CPU vocal pass on the combined `vocals` stem. It uses the open-source `audio-separator` pipeline with a de-reverb model followed by the MelBand RoFormer karaoke model.
+After the six original `htdemucs_6s` stems have been created and validated, the worker runs an additional CPU vocal pass on the combined `vocals` stem. It uses the open-source `audio-separator` pipeline with a de-reverb model followed by the UVR-MDX-NET Karaoke 2 model.
 
 When the models complete successfully, the result pack includes four additional aligned WAV tracks per source:
 - `vocals_dry` — vocal estimate with reverb reduced;
 - `vocals_reverb` — estimated reverb return;
 - `lead_vocals` — estimated lead/main vocal;
 - `backing_vocals` — estimated backing vocal.
+
+
+The vocal model files are checksum-verified before inference. The configured UVR DeEcho/DeReverb and UVR-MDX-NET Karaoke 2 weight mirrors publish MIT/Apache-2.0 license metadata; their SHA-256 values are pinned in the worker. Model code and model weights have separate licences, so the exact weight source is recorded rather than assuming the Python package licence covers them.
 
 These are alternative model estimates derived from the combined vocal stem. They can contain bleed and artifacts and are not guaranteed to isolate every singer, harmony, double, ad-lib or effect. The dry/reverb pair and lead/backing pair are different decompositions; do not sum all four together by default. The original six Demucs stems are never overwritten. If the specialist pass fails or the vocal stem is too quiet, the six primary stems still complete and the report records the unavailable vocal layers.
 
