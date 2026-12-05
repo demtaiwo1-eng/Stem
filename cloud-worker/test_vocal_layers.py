@@ -1,7 +1,14 @@
 """Fast unit checks for the specialist vocal output mapping."""
+import os
+import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+os.environ.setdefault("STEM_API_BASE", "https://example.invalid")
+import app
 from vocal_layers import resolve_vocal_pair
 
 
@@ -29,6 +36,65 @@ class VocalPairMappingTests(unittest.TestCase):
         )
         self.assertEqual(first.name, "output_0.wav")
         self.assertEqual(second.name, "output_1.wav")
+
+    def test_pipeline_exports_four_independent_aligned_layer_files(self):
+        class FakeSeparator:
+            def __init__(self, **kwargs):
+                self.output_dir = Path(kwargs["output_dir"])
+                self.current_model = ""
+
+            def load_model(self, model_filename):
+                self.current_model = model_filename
+
+            def separate(self, input_path):
+                if "DeEcho" in self.current_model:
+                    names = ["source_(No_Reverb).wav", "source_(Reverb).wav"]
+                else:
+                    names = ["source_(Backing_Vocals).wav", "source_(Lead_Vocals).wav"]
+                outputs = []
+                for name in names:
+                    target = self.output_dir / name
+                    target.write_bytes(b"model-output" * 20)
+                    outputs.append(str(target))
+                return outputs
+
+        fake_package = types.ModuleType("audio_separator")
+        fake_module = types.ModuleType("audio_separator.separator")
+        fake_module.Separator = FakeSeparator
+        fake_package.separator = fake_module
+
+        def fake_ffmpeg(command, **kwargs):
+            Path(command[-1]).write_bytes(b"aligned-wav" * 20)
+            return types.SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            track_dir = root / "pack" / "source_song"
+            track_dir.mkdir(parents=True)
+            vocal_source = track_dir / "source_song_vocals.wav"
+            vocal_source.write_bytes(b"source-audio" * 20)
+            with patch.dict(sys.modules, {
+                "audio_separator": fake_package,
+                "audio_separator.separator": fake_module,
+            }), patch.object(app.subprocess, "run", side_effect=fake_ffmpeg), patch.object(
+                app, "inspect_stem", side_effect=lambda source, target, stem, track: {
+                    "track": track, "stem": stem, "status": "PASS"
+                }
+            ):
+                reports = app.process_vocal_layers(
+                    vocal_source, Path("source_song.wav"), track_dir, 12.0, "wav"
+                )
+
+            expected = {
+                "source_song_vocals_dry.wav",
+                "source_song_vocals_reverb.wav",
+                "source_song_lead_vocals.wav",
+                "source_song_backing_vocals.wav",
+            }
+            self.assertEqual({item.name for item in track_dir.glob("*.wav")} - {vocal_source.name}, expected)
+            self.assertEqual(len(reports), 4)
+            self.assertTrue(all(item["alignment"] == "source-start; duration-locked" for item in reports))
+            self.assertFalse((root / "pack" / "source_song" / "vocal-layer-models").exists())
 
     def test_unexpected_output_count_is_rejected(self):
         with self.assertRaises(RuntimeError):
