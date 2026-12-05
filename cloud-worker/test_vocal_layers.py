@@ -121,6 +121,14 @@ class VocalPairMappingTests(unittest.TestCase):
             self.assertTrue((root / "vocal-layer-models" / "source_song").exists())
             self.assertFalse((root / "pack" / "source_song" / "vocal-layer-models").exists())
 
+    def test_karaoke_2_generic_outputs_use_instrumental_first_order(self):
+        backing, lead = resolve_vocal_pair(
+            [Path("output_0.wav"), Path("output_1.wav")],
+            "backing", "lead",
+        )
+        self.assertEqual(backing.name, "output_0.wav")
+        self.assertEqual(lead.name, "output_1.wav")
+
     def test_unexpected_output_count_is_rejected(self):
         with self.assertRaises(RuntimeError):
             resolve_vocal_pair([Path("only.wav")], "dry", "reverb")
