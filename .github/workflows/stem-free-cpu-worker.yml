@@ -101,6 +101,13 @@ jobs:
         working-directory: cloud-worker
         run: python -m unittest test_vocal_layers.py -v
 
+      - name: Verify configured specialist vocal models
+        run: |
+          set -euo pipefail
+          audio-separator --list_models > /tmp/stem-audio-separator-models.txt
+          grep -F "UVR-DeEcho-DeReverb.pth" /tmp/stem-audio-separator-models.txt
+          grep -F "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt" /tmp/stem-audio-separator-models.txt
+
       - name: Preflight PyTorch audio output
         run: |
           python - <<'PY'
