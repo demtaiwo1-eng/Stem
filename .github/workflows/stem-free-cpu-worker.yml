@@ -93,6 +93,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Test vocal-layer role mapping
+        working-directory: cloud-worker
+        run: python -m unittest test_vocal_layers.py -v
+
       - name: Preflight PyTorch audio output
         run: |
           python - <<'PY'
