@@ -417,7 +417,7 @@ def handle_job(job):
             # the six already-created and validated primary stems.
             vocal_qc = next((item for item in track_stems if item.get("stem") == "vocals"), None)
             vocal_file = work / "pack" / safe_track_name(track.name) / f"{safe_track_name(track.name)}_vocals.wav"
-            if vocal_file.is_file() and vocal_qc and float(vocal_qc.get("rms_dbfs", -120)) > -60:
+            if vocal_file.is_file() and vocal_qc and float(vocal_qc.get("rms_dbfs", -120)) > -72:
                 try:
                     api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 72, "message": f"Extracting lead, backing, dry and reverb vocal layers from track {index} of {len(tracks)}."})
                     vocal_layer_results.extend(process_vocal_layers(
