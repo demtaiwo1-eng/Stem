@@ -82,7 +82,7 @@ When the models complete successfully, the result pack includes four additional 
 - `backing_vocals` — estimated backing vocal.
 
 
-The vocal model files are checksum-verified before inference. The selected public mirror lists the DeEcho/DeReverb weights under Apache-2.0 and the UVR-MDX-NET Karaoke 2 weights under MIT; their SHA-256 values are pinned in the worker. Model code and model weights have separate licences, so the original authors' terms should still be confirmed before commercial distribution.
+The vocal model files are checksum-verified before inference. The selected public mirrors identify the UVR De-Reverb and UVR-MDX-NET Karaoke 2 model files as MIT-licensed; their SHA-256 values are pinned in the worker. A mirror's licence label is not a substitute for confirming the original model authors' terms and provenance before commercial distribution.
 
 These are alternative model estimates derived from the combined vocal stem. They can contain bleed and artifacts and are not guaranteed to isolate every singer, harmony, double, ad-lib or effect. The dry/reverb pair and lead/backing pair are different decompositions; do not sum all four together by default. The original six Demucs stems are never overwritten. If the specialist pass fails or the vocal stem is too quiet, the six primary stems still complete and the report records the unavailable vocal layers.
 
