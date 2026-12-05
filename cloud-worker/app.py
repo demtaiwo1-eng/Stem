@@ -227,7 +227,9 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
     """Add dry/reverb and lead/backing layers without modifying Demucs' six stems."""
     from audio_separator.separator import Separator
 
-    output_dir = track_dir / "vocal-layer-models"
+    # Keep model intermediates outside pack/ so the customer ZIP contains
+    # only the six primary stems, the four final vocal layers and source assets.
+    output_dir = track_dir.parent.parent / "vocal-layer-models" / track_dir.name
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir = Path(os.getenv("AUDIO_SEPARATOR_MODEL_DIR", "/tmp/audio-separator-models")).expanduser()
     model_dir.mkdir(parents=True, exist_ok=True)
