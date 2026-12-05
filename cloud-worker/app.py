@@ -455,6 +455,12 @@ def handle_job(job):
                         vocal_file, track, vocal_file.parent, probe_audio(track)["duration_seconds"], output_format
                     ))
                 except Exception as exc:
+                    # Do not expose a misleading partial layer set if one of the
+                    # four exports or its QC check fails.
+                    for layer_stem in VOCAL_LAYER_STEMS:
+                        partial = vocal_file.parent / f"{safe_track_name(track.name)}_{layer_stem}.wav"
+                        if partial.exists():
+                            partial.unlink()
                     log.exception("Specialist vocal extraction failed for %s; retaining all six primary stems.", track.name)
                     vocal_layer_failures.append({"track": track.name, "status": "FAILED", "reason": str(exc)[:500]})
             else:
