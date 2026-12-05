@@ -109,6 +109,7 @@ jobs:
           grep -F "UVR_MDXNET_KARA_2.onnx" /tmp/stem-audio-separator-models.txt
 
       - name: Smoke-test pinned vocal models on synthetic audio
+        if: github.event_name == 'pull_request'
         working-directory: cloud-worker
         run: python test_vocal_model_smoke.py
 
