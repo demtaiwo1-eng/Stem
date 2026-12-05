@@ -480,7 +480,7 @@ def handle_job(job):
         studio_report["vocal_layers"] = {
             "schema_version": "1.0",
             "model_pipeline": list(VOCAL_LAYER_MODELS.values()),
-            "status": "COMPLETED" if vocal_layer_results else ("PARTIAL" if vocal_layer_failures else "NOT_RUN"),
+            "status": ("PARTIAL" if vocal_layer_failures else "COMPLETED") if vocal_layer_results else ("SKIPPED" if vocal_layer_failures else "NOT_RUN"),
             "layer_count": len(vocal_layer_results),
             "layers": vocal_layer_results,
             "unavailable_tracks": vocal_layer_failures,
