@@ -77,7 +77,7 @@ After the six original `htdemucs_6s` stems have been created and validated, the 
 
 When the models complete successfully, the result pack includes four additional aligned WAV tracks per source:
 - `vocals_dry` — vocal estimate with reverb reduced;
-- `vocals_reverb` — estimated reverb return;
+- `vocals_reverb` — estimated reverb/residual return;
 - `lead_vocals` — estimated lead/main vocal;
 - `backing_vocals` — estimated backing vocal.
 
