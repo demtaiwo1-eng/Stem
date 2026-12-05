@@ -29,10 +29,9 @@ def resolve_vocal_pair(output_files, first_role, second_role):
     # The selected model's documented output order is used only when filenames
     # do not expose role labels. Never silently accept duplicate role matches.
     if first is None and second is None:
-        if first_role == "backing":
-            first, second = 1, 0
-        else:
-            first, second = 0, 1
+        # Both configured models publish their primary target first:
+        # dry for De-Reverb, instrumental residual for Karaoke 2.
+        first, second = 0, 1
     elif first is None:
         first = 1 - second
     elif second is None:
