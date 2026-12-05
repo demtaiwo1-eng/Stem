@@ -547,7 +547,11 @@ def handle_job(job):
         for stem_file in sorted((work / "pack").rglob("*")):
             if not stem_file.is_file() or stem_file.suffix.lower() not in {".wav", ".mp3"}:
                 continue
-            stem_name = stem_file.stem.rsplit("_", 1)[-1].lower()
+            stem_basename = stem_file.stem.lower()
+            stem_name = next(
+                (name for name in VOCAL_LAYER_STEMS if stem_basename.endswith("_" + name)),
+                stem_basename.rsplit("_", 1)[-1]
+            )
             if stem_name not in STEMS and stem_name not in VOCAL_LAYER_STEMS:
                 continue
             content_type = "audio/mpeg" if stem_file.suffix.lower() == ".mp3" else "audio/wav"
