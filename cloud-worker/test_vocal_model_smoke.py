@@ -42,7 +42,7 @@ def checked_paths(outputs, output_dir):
 
 
 def main():
-    model_dir = Path(os.environ["AUDIO_SEPARATOR_MODEL_DIR"]).expanduser()
+    model_dir = Path(os.getenv("AUDIO_SEPARATOR_MODEL_DIR", "~/.cache/audio-separator")).expanduser()
     model_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stem-vocal-model-smoke-") as temporary:
         root = Path(temporary)
