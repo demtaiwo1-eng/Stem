@@ -17,8 +17,8 @@ def resolve_vocal_pair(output_files, first_role, second_role):
         return None
 
     if first_role == "dry":
-        first = find_role(("no_reverb", "noreverb", "dry"))
-        second = find_role(("reverb", "wet"), exclude=first)
+        first = find_role(("no_reverb", "noreverb", "dry", "vocals"))
+        second = find_role(("reverb", "wet", "instrumental"), exclude=first)
     else:
         # UVR-MDX-NET Karaoke 2 labels the lead output "Vocals" and the
         # backing/harmony residual "Instrumental" when run on a vocal-only stem.
