@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import shutil
@@ -209,9 +210,30 @@ def process_track(track, output_dir, model, output_format, work, index, total):
 
 VOCAL_LAYER_MODELS = {
     "dereverb": "UVR-DeEcho-DeReverb.pth",
-    "lead_backing": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+    "lead_backing": "UVR_MDXNET_KARA_2.onnx",
 }
 VOCAL_LAYER_STEMS = ("vocals_dry", "vocals_reverb", "lead_vocals", "backing_vocals")
+
+
+VOCAL_LAYER_MODEL_SHA256 = {
+    "UVR-DeEcho-DeReverb.pth": "e644028ec82865dc0fe082bc6fea85a43f7c71cfe375caee2da2d154aa661ee7",
+    "UVR_MDXNET_KARA_2.onnx": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+}
+
+
+def verify_vocal_model(model_dir, model_filename):
+    expected = VOCAL_LAYER_MODEL_SHA256[model_filename]
+    matches = list(model_dir.rglob(model_filename))
+    if not matches:
+        raise RuntimeError(f"Vocal model {model_filename} was not found in the configured model cache.")
+    digest = hashlib.sha256()
+    with matches[0].open("rb") as model_file:
+        for chunk in iter(lambda: model_file.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    if actual != expected:
+        raise RuntimeError(f"Vocal model checksum mismatch for {model_filename}; refusing unverified weights.")
+    log.info("Verified vocal model %s SHA-256 %s", model_filename, actual)
 
 
 def _resolve_separator_output(value, output_dir):
@@ -243,6 +265,7 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
     # Stage one separates the combined vocal stem into a dry vocal reference
     # and its reverb return. The original Demucs vocals.wav remains untouched.
     separator.load_model(model_filename=VOCAL_LAYER_MODELS["dereverb"])
+    verify_vocal_model(model_dir, VOCAL_LAYER_MODELS["dereverb"])
     raw_dry, raw_reverb = separator.separate(str(vocal_path))
     dry_path, reverb_path = resolve_vocal_pair(
         [_resolve_separator_output(x, output_dir) for x in (raw_dry, raw_reverb)],
@@ -251,6 +274,7 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
 
     # Stage two splits the dry vocal into backing and lead performances.
     separator.load_model(model_filename=VOCAL_LAYER_MODELS["lead_backing"])
+    verify_vocal_model(model_dir, VOCAL_LAYER_MODELS["lead_backing"])
     raw_backing, raw_lead = separator.separate(str(dry_path))
     backing_path, lead_path = resolve_vocal_pair(
         [_resolve_separator_output(x, output_dir) for x in (raw_backing, raw_lead)],
