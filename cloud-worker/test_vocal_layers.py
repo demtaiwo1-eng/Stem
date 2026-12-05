@@ -29,6 +29,14 @@ class VocalPairMappingTests(unittest.TestCase):
         self.assertEqual(dry.name, "song_(Vocals).wav")
         self.assertEqual(reverb.name, "song_(Instrumental).wav")
 
+    def test_de_reverb_dry_and_no_dry_names_are_not_reversed(self):
+        dry, residual = resolve_vocal_pair(
+            [Path("song_(No_Dry).wav"), Path("song_(Dry).wav")],
+            "dry", "reverb",
+        )
+        self.assertEqual(dry.name, "song_(Dry).wav")
+        self.assertEqual(residual.name, "song_(No_Dry).wav")
+
     def test_lead_and_backing_outputs_are_classified_by_name(self):
         backing, lead = resolve_vocal_pair(
             [Path("song_lead_vocals.wav"), Path("song_backing_vocals.wav")],
