@@ -108,6 +108,10 @@ jobs:
           grep -F "UVR-De-Reverb-aufr33-jarredou.pth" /tmp/stem-audio-separator-models.txt
           grep -F "UVR_MDXNET_KARA_2.onnx" /tmp/stem-audio-separator-models.txt
 
+      - name: Smoke-test pinned vocal models on synthetic audio
+        working-directory: cloud-worker
+        run: python test_vocal_model_smoke.py
+
       - name: Preflight PyTorch audio output
         run: |
           python - <<'PY'
