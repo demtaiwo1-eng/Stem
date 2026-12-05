@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 
-from app import resolve_vocal_pair
+from vocal_layers import resolve_vocal_pair
 
 
 class VocalPairMappingTests(unittest.TestCase):
