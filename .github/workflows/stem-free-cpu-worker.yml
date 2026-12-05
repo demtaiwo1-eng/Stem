@@ -6,6 +6,10 @@ on:
     paths:
       - "cloud-worker/**"
       - ".github/workflows/stem-free-cpu-worker.yml"
+  pull_request:
+    paths:
+      - "cloud-worker/**"
+      - ".github/workflows/stem-free-cpu-worker.yml"
   workflow_dispatch:
   schedule:
     # Poll the queue every five minutes; a workflow-file push also starts the worker immediately.
