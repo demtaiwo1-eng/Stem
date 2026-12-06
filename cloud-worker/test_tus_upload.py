@@ -21,6 +21,7 @@ class TusCreationHeaderTests(unittest.TestCase):
         class Response:
             def __init__(self, headers=None):
                 self.headers = headers or {}
+                self.ok = True
 
             def raise_for_status(self):
                 return None
