@@ -420,6 +420,36 @@ Deno.serve(async (req: Request) => {
       const files=await Promise.all((m.files||[]).map(async(x:any)=>({...x,streamUrl:await signedDownload(x.objectKey,3600)})));
       return json({...m,files,studioAssets:[]});
     }
+    const stemDownload=p.match(/^\\/api\\/jobs\\/([0-9a-f-]{36})\\/stems\\/(\\d+)$/i);
+    if(stemDownload&&req.method==="GET"){
+      const a=await auth(req);if(!a)return fail("Sign in to download your private stem.",401);
+      const {data,error}=await db.from("stem_jobs").select("status,result_manifest").eq("id",stemDownload[1]).eq("owner_id",a.userId).maybeSingle();
+      if(error)throw error;if(!data||data.status!=="completed")return fail("The stem is not ready for this account.",404);
+      const files=Array.isArray(data.result_manifest?.files)?data.result_manifest.files:[];
+      const index=Number(stemDownload[2]);
+      if(!Number.isSafeInteger(index)||index<0||index>=files.length)return fail("Stem not found.",404);
+      const file=files[index];const key=String(file.objectKey||"");
+      if(!key.startsWith("results/"+stemDownload[1]+"/"))return fail("Stem not found.",404);
+      const {data:audio,error:downloadError}=await db.storage.from(BUCKET).download(key);
+      if(downloadError||!audio)return fail("The stored stem could not be downloaded.",404);
+      const fileName=safe(String(file.fileName||String(file.stem||"stem")+".wav"));
+      const contentType=fileName.toLowerCase().endsWith(".mp3")?"audio/mpeg":"audio/wav";
+      return new Response(audio,{status:200,headers:{...cors,"Content-Type":contentType,"Content-Disposition":'attachment; filename="'+fileName+'"',"Content-Length":String(audio.size),"Cache-Control":"private, no-store"}});
+    }
+    const completeDownload=p.match(/^\\/api\\/jobs\\/([0-9a-f-]{36})\\/download$/i);
+    if(completeDownload&&req.method==="GET"){
+      const a=await auth(req);if(!a)return fail("Sign in to download your complete stem pack.",401);
+      const {data,error}=await db.from("stem_jobs").select("status,result_key,original_name").eq("id",completeDownload[1]).eq("owner_id",a.userId).maybeSingle();
+      if(error)throw error;if(!data||data.status!=="completed")return fail("The complete stem pack is not ready for this account.",404);
+      if(!data.result_key)return fail("No stored ZIP is available for this job; build the pack from its individual stems.",404);
+      const key=String(data.result_key);
+      if(!key.startsWith("results/"+completeDownload[1]+"/"))return fail("The stored stem pack was not found.",404);
+      const {data:archive,error:archiveError}=await db.storage.from(BUCKET).download(key);
+      if(archiveError||!archive)return fail("The stored stem pack could not be downloaded.",404);
+      const base=safe(String(data.original_name||"audio")).replace(/\\.[^.]+$/,"");
+      const fileName="STEM-"+base+"-stems.zip";
+      return new Response(archive,{status:200,headers:{...cors,"Content-Type":"application/zip","Content-Disposition":'attachment; filename="'+fileName+'"',"Content-Length":String(archive.size),"Cache-Control":"private, no-store"}});
+    }
     return fail("STEM API route not found.",404);
   } catch (e) {
     console.error("STEM API error",e);
