@@ -453,9 +453,10 @@ def handle_studio_engineer_job(job, source, work):
             for item in report["assets"]
         ],
         "fl_studio": {
+            "target_version": "21",
             "native_flp_generated": False,
-            "reason": "A genuine FL Studio .flp must be authored and validated by FL Studio itself. This CPU worker does not run the proprietary DAW.",
-            "handoff": "Use the supplied track map and imported WAV/audio files to build or populate the FL Studio project."
+            "reason": "A genuine FL Studio .flp must be authored and validated by FL Studio itself. This CPU worker does not run the proprietary DAW, and no FL Studio-authored template was supplied.",
+            "handoff": "This package is prepared for FL Studio 21: import the supplied WAV/audio files at bar 1, use the CSV track map, preserve source alignment, then save the native project from FL Studio 21."
         }
     }
     manifest_path = handoff / "session-manifest.json"
@@ -469,12 +470,12 @@ def handle_studio_engineer_job(job, source, work):
             writer.writerow([item["file"], item["role_hint"], 0, item["duration_seconds"] or "", item["sample_rate_hz"] or "", item["channels"] or "", item["readable"]])
     guide_path = handoff / "FL-Studio-Project-Preparation.txt"
     guide_path.write_text(
-        "STEM SENIOR ENGINEER — FL STUDIO HANDOFF\\n\\n"
+        "STEM SENIOR ENGINEER — FL STUDIO 21 HANDOFF\\n\\n"
         "The supplied ZIP was extracted and its audio tracks inspected. Existing stems were not separated again.\\n"
-        "Import the original stem files into FL Studio at bar 1 / timeline zero, retain their source start positions, "
-        "and use the CSV map to assign track names and roles.\\n\\n"
-        "This package does not contain a fabricated .flp file. A native FL Studio project must be created and saved "
-        "by FL Studio, then returned to STEM with the processed lead vocal and final mix.\\n",
+        "Import the original stem files into FL Studio 21 at bar 1 / timeline zero, retain their source start positions, "
+        "and use the CSV map to assign track names and roles. Route each clip to a dedicated Mixer insert as required.\\n\\n"
+        "This package does not contain a fabricated .flp file. A native FL Studio 21 project must be created and saved "
+        "by FL Studio 21, then returned to STEM with the processed lead vocal and final mix.\\n",
         encoding="utf-8"
     )
     qc_dir = work / "pack" / "STEM-Studio-Session" / "Quality-Control"
