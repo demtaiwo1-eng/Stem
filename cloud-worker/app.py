@@ -360,12 +360,22 @@ def upload_tus(upload, file_path):
         "Tus-Resumable": "1.0.0",
         "Upload-Length": str(size),
         "Upload-Metadata": encoded,
+        # Supabase Storage's TUS endpoint validates the media type on the
+        # creation request as well as on each PATCH. The POST carries no
+        # payload; the actual bytes are sent below as offset+octet-stream.
+        "Content-Type": "application/offset+octet-stream",
         "Authorization": "Bearer " + upload["accessToken"],
         "apikey": anon,
     }
-    # Supabase accepts the standard empty TUS creation POST; file bytes follow in PATCH requests.
+    # Create the resumable upload with explicit TUS media type. Requests
+    # otherwise omits Content-Type for an empty POST, which Storage rejects
+    # with HTTP 415 Unsupported Media Type.
     response = requests.post(endpoint, headers=headers, timeout=(30, 60))
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(
+            f"Supabase TUS creation failed ({response.status_code}): "
+            f"{response.text[:500]}"
+        )
     location = response.headers.get("Location")
     if not location:
         raise RuntimeError("Supabase Storage did not return a resumable upload URL.")
