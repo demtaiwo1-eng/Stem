@@ -99,7 +99,7 @@ jobs:
 
       - name: Test vocal-layer role mapping
         working-directory: cloud-worker
-        run: python -m unittest test_vocal_layers.py -v
+        run: python -m unittest test_vocal_layers.py test_studio_engineer.py -v
 
       - name: Verify configured specialist vocal models
         run: |
