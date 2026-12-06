@@ -42,7 +42,7 @@ const sha = async (s: string) => {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 };
-const safe = (s: string) => s.split(/[\\/]/).pop()!.replace(/[^a-z0-9._-]/gi, "_").slice(0, 150) || "audio";
+const safe = (s: string) => s.split(/[\/]/).pop()!.replace(/[^a-z0-9._-]/gi, "_").slice(0, 150) || "audio";
 const readJson = async (req: Request) => { try { return await req.json(); } catch { return {}; } };
 
 async function auth(req: Request) {
@@ -113,14 +113,14 @@ async function resolveSunoAudio(rawUrl: string) {
     throw new Error("For safety, STEM accepts HTTPS links from suno.com only.");
   }
   let songId = "";
-  const direct = supplied.pathname.match(/^\\/song\\/([0-9a-f-]{36})\\/?$/i);
+  const direct = supplied.pathname.match(/^\/song\/([0-9a-f-]{36})\/?$/i);
   if (direct) songId = direct[1];
-  else if (/^\\/s\\/[A-Za-z0-9_-]+\\/?$/.test(supplied.pathname)) {
+  else if (/^\/s\/[A-Za-z0-9_-]+\/?$/.test(supplied.pathname)) {
     const page = await fetch(supplied.toString(), { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 STEM-Audio-Workbench/1.0" } });
     if (!page.ok) throw new Error("Suno could not open that share link. Check that the song is public and try its full song URL.");
     const resolved = new URL(page.url);
     if (!["suno.com", "www.suno.com"].includes(resolved.hostname.toLowerCase())) throw new Error("That Suno share link redirected outside Suno and was rejected.");
-    songId = resolved.pathname.match(/^\\/song\\/([0-9a-f-]{36})\\/?$/i)?.[1] || "";
+    songId = resolved.pathname.match(/^\/song\/([0-9a-f-]{36})\/?$/i)?.[1] || "";
   }
   if (!songId) throw new Error("Use an individual Suno song link (/song/…) or a share link (/s/…). Private, removed, Hook, playlist and profile links are not supported.");
   const media = await fetch("https://cdn1.suno.ai/" + songId + ".mp3", { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 STEM-Audio-Workbench/1.0" } });
