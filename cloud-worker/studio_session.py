@@ -124,6 +124,8 @@ def read_production_type_from_zip(source):
             if info.file_size > 64 * 1024:
                 return "music"
             brief = json.loads(archive.read(candidates[0]).decode("utf-8"))
+            if not isinstance(brief, dict):
+                return "music"
             value = str(brief.get("production_type", "music")).strip().lower()
             return value if value in allowed else "music"
     except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError, OSError):
