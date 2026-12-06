@@ -1,6 +1,10 @@
+import json
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 
-from studio_session import build_engineering_action_plan
+from studio_session import build_engineering_action_plan, read_production_type_from_zip
 
 
 class EngineeringActionPlanTests(unittest.TestCase):
@@ -29,6 +33,26 @@ class EngineeringActionPlanTests(unittest.TestCase):
         self.assertTrue(tracks["Lead_Vocal.wav"]["approval_required_before_render"])
         self.assertEqual(plan["timeline_alignment"]["status"], "DURATION_MISMATCH_REVIEW")
         self.assertEqual(plan["release_gate"], "HOLD_FOR_ENGINEER_REVIEW")
+
+    def test_advertisement_brief_changes_engineer_directives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "ad-session.zip"
+            with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(
+                    "STEM-Studio-Session/production-brief.json",
+                    json.dumps({"production_type": "advertisement"}),
+                )
+            self.assertEqual(read_production_type_from_zip(package), "advertisement")
+        plan = build_engineering_action_plan([], production_type="advertisement")
+        self.assertEqual(plan["production_type"], "advertisement")
+        self.assertTrue(any("legal copy" in item for item in plan["production_directives"]))
+
+    def test_missing_or_invalid_production_brief_defaults_to_music(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "plain.zip"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("notes.txt", "no production profile")
+            self.assertEqual(read_production_type_from_zip(package), "music")
 
     def test_unreadable_asset_is_blocked(self):
         plan = build_engineering_action_plan([
