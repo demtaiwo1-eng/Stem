@@ -29,8 +29,6 @@ jobs:
           deno-version: v2.x
       - name: Check Supabase STEM API Edge Function
         run: deno check --node-modules-dir=auto --no-lock supabase/functions/stem-api/index.ts
-      - name: Install production dependencies
-        run: npm install --omit=dev --no-audit --no-fund --legacy-peer-deps
       - name: Check server and browser JavaScript syntax
         run: npm run check
       - name: Check audio worker Python syntax
