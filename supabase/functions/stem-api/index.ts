@@ -251,7 +251,9 @@ Deno.serve(async (req: Request) => {
       if (!Number.isFinite(size) || size <= 0 || size > 50 * 1024 * 1024) return fail("File must be between 1 byte and 50 MB.");
       const outputFormat = b.outputFormat==="mp3"?"mp3":"wav";
       const sourceType = b.sourceType==="zip"?"zip":"audio";
-      const { error: je } = await db.from("stem_jobs").insert({id,owner_id:a.userId,original_name:name,status:"queued",progress:0,message:"Preparing secure upload…",input_key:"",model:"htdemucs_6s",output_format:outputFormat,input_size_bytes:size,input_content_type:String(b.contentType||"application/octet-stream"),source_type:sourceType,processor:"cloud-demucs"});
+      const processor = b.processor==="studio-engineer" ? "studio-engineer" : "cloud-demucs";
+      if (processor==="studio-engineer" && (sourceType!=="zip" || !/\.zip$/i.test(name))) return fail("Senior Engineer review requires a ZIP package.",400);
+      const { error: je } = await db.from("stem_jobs").insert({id,owner_id:a.userId,original_name:name,status:"queued",progress:0,message:processor==="studio-engineer"?"Preparing your ZIP for Senior Engineer review…":"Preparing secure upload…",input_key:"",model:"htdemucs_6s",output_format:outputFormat,input_size_bytes:size,input_content_type:String(b.contentType||"application/octet-stream"),source_type:sourceType,processor});
       if (je) throw je;
       const identity = await createStorageIdentity();
       const { error: identityError } = await db.from("stem_jobs").update({upload_auth_user_id:identity.userId}).eq("id",id);
@@ -283,7 +285,7 @@ Deno.serve(async (req: Request) => {
       if (listError || !(uploaded||[]).some((x:any)=>"uploads/"+id+"/"+x.name===b.key)) return fail("The audio upload is not yet complete in private storage.",409);
       const { data: existing } = await db.from("stem_jobs").select("id,owner_id,upload_auth_user_id").eq("id",id).maybeSingle();
       if (!existing || existing.owner_id !== a.userId) return fail("Upload session not found in this account.",404);
-      const { error } = await db.from("stem_jobs").update({status:"queued",progress:3,message:"Upload saved privately. Waiting for a free Demucs CPU worker…",input_key:b.key,upload_auth_user_id:null,original_name:safe(String(b.name||"audio.wav")),output_format:b.outputFormat==="mp3"?"mp3":"wav",input_size_bytes:Number(b.sizeBytes||0),input_content_type:String(b.contentType||"application/octet-stream"),source_type:b.sourceType==="zip"?"zip":"audio",processor:"cloud-demucs"}).eq("id",id);
+      const { error } = await db.from("stem_jobs").update({status:"queued",progress:3,message:"Upload saved privately. Waiting for a free Demucs CPU worker…",input_key:b.key,upload_auth_user_id:null,original_name:safe(String(b.name||"audio.wav")),output_format:b.outputFormat==="mp3"?"mp3":"wav",input_size_bytes:Number(b.sizeBytes||0),input_content_type:String(b.contentType||"application/octet-stream"),source_type:b.sourceType==="zip"?"zip":"audio",processor:b.processor==="studio-engineer"?"studio-engineer":"cloud-demucs"}).eq("id",id);
       if (error) throw error;
       await deleteStorageIdentity(existing.upload_auth_user_id);
       const workerDispatch = await triggerImmediateWorker();
@@ -297,14 +299,14 @@ Deno.serve(async (req: Request) => {
       if (!(await worker(req))) return fail("GitHub Actions worker identity could not be verified.",401);
       if (p === "/api/worker/jobs/next" && req.method === "GET") {
         await db.from("stem_worker_heartbeats").upsert({worker_id:"github-actions-cpu",last_seen_at:new Date().toISOString()});
-        const { data: jobs, error } = await db.from("stem_jobs").select("*").eq("status","queued").eq("processor","cloud-demucs").neq("input_key","").order("created_at").limit(1);
+        const { data: jobs, error } = await db.from("stem_jobs").select("*").eq("status","queued").in("processor",["cloud-demucs","studio-engineer"]).neq("input_key","").order("created_at").limit(1);
         if (error) throw error;
         if (!jobs?.length) return new Response(null,{status:204,headers:cors});
         const job=jobs[0];
         const { error: ue } = await db.from("stem_jobs").update({status:"processing",progress:8,message:"Accepted by GitHub Actions CPU worker.",attempt_count:Number(job.attempt_count||0)+1,updated_at:new Date().toISOString()}).eq("id",job.id).eq("status","queued");
         if (ue) throw ue;
         await db.from("stem_worker_heartbeats").upsert({worker_id:"github-actions-cpu",last_seen_at:new Date().toISOString()});
-        return json({id:job.id,name:job.original_name,model:job.model||"htdemucs_6s",outputFormat:job.output_format||"wav",sourceType:job.source_type||"audio",inputSizeBytes:Number(job.input_size_bytes||0),inputUrl:await signedDownload(job.input_key,3600)});
+        return json({id:job.id,name:job.original_name,model:job.model||"htdemucs_6s",outputFormat:job.output_format||"wav",sourceType:job.source_type||"audio",processor:job.processor||"cloud-demucs",inputSizeBytes:Number(job.input_size_bytes||0),inputUrl:await signedDownload(job.input_key,3600)});
       }
       if (p === "/api/worker/heartbeat" && req.method === "POST") {
         await db.from("stem_worker_heartbeats").upsert({worker_id:"github-actions-cpu",last_seen_at:new Date().toISOString()});
@@ -334,8 +336,10 @@ Deno.serve(async (req: Request) => {
         const resultFiles=await Promise.all(files.map(async(x:any)=>({track:x.track||null,stem:x.stem,fileName:safe(String(x.fileName)),objectKey:String(x.key),sizeBytes:Number(x.sizeBytes||0),contentType:String(x.contentType||"audio/wav"),downloadUrl:await signedDownload(String(x.key),3600)})));
         const archiveKey=String(b.archiveKey||"");
         const manifest={model:b.model||"htdemucs_6s",processor:"github-actions-demucs",outputFormat:b.outputFormat||"wav",files:resultFiles,studioAssets:[],studioReport:b.studioReport||null};
-        const {data:job}=await db.from("stem_jobs").select("worker_auth_user_id").eq("id",complete[1]).maybeSingle();
-        const {error}=await db.from("stem_jobs").update({status:"completed",progress:100,message:"Your stems are ready. Processed on a GitHub-hosted CPU runner.",result_key:archiveKey||null,result_manifest:manifest,worker_auth_user_id:null,completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",complete[1]).eq("status","processing");
+        const {data:job}=await db.from("stem_jobs").select("worker_auth_user_id,processor").eq("id",complete[1]).maybeSingle();
+        manifest.processor=job?.processor||"cloud-demucs";
+        const completionMessage=manifest.processor==="studio-engineer"?"Senior Engineer review complete. Your ZIP session report and DAW handoff are ready.":"Your stems are ready. Processed on a GitHub-hosted CPU runner.";
+        const {error}=await db.from("stem_jobs").update({status:"completed",progress:100,message:completionMessage,result_key:archiveKey||null,result_manifest:manifest,worker_auth_user_id:null,completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",complete[1]).eq("status","processing");
         if(error)throw error; await deleteStorageIdentity(job?.worker_auth_user_id); return json({id:complete[1],status:"completed",results:resultFiles.length});
       }
       const failed=p.match(/^\/api\/worker\/jobs\/([0-9a-f-]{36})\/fail$/i);
