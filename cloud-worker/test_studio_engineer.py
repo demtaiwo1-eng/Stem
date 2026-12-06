@@ -93,6 +93,8 @@ class SeniorEngineerZipTests(unittest.TestCase):
             self.assertFalse(payload["studioReport"]["demucs_reseparation"])
             self.assertEqual(len(payload["files"]), 5)
             self.assertTrue(payload["studioReport"]["quality_gate"]["human_signoff_required"])
+            self.assertEqual(payload["studioReport"]["production_type"], "music")
+            self.assertEqual(payload["studioReport"]["engineering_action_plan"]["production_type"], "music")
             self.assertTrue((work / "pack" / "STEM-Studio-Session" / "DAW-Handoff" / "FL-Studio-Import-Map.csv").exists())
             self.assertTrue((work / "pack" / "STEM-Studio-Session" / "Quality-Control" / "engineering-action-plan.json").exists())
             self.assertIn("engineering_action_plan", payload["studioReport"])
