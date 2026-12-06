@@ -109,6 +109,125 @@ def build_lead_vocal_comparison(assets):
     }
 
 
+def build_engineering_action_plan(assets):
+    """Create an evidence-led, non-destructive engineer work order for each supplied track."""
+    plan = []
+    for asset in assets:
+        name = asset.get("file", "unnamed audio")
+        if not asset.get("readable"):
+            plan.append({
+                "file": name,
+                "role": "unreadable",
+                "priority": "critical",
+                "status": "BLOCKED",
+                "actions": ["Replace or repair this file before it enters the production mix."],
+            })
+            continue
+
+        lower = name.lower()
+        if re.search(r"(lead|main).*(vocal|vox)|(vocal|vox).*(lead|main)", lower):
+            role = "lead_vocal"
+        elif BACKING_HINTS.search(name):
+            role = "backing_vocal"
+        elif VOCAL_HINTS.search(name):
+            role = "vocal_unclassified"
+        elif re.search(r"(drum|kick|snare|perc|tom|cymbal)", lower):
+            role = "drums_percussion"
+        elif re.search(r"bass|sub", lower):
+            role = "bass"
+        elif re.search(r"guitar", lower):
+            role = "guitar"
+        elif re.search(r"piano|keys|keyboard|synth", lower):
+            role = "keys_synth"
+        else:
+            role = "other_unclassified"
+
+        actions = []
+        if role in ("lead_vocal", "backing_vocal", "vocal_unclassified"):
+            actions.extend([
+                "Comp the strongest phrases and remove unwanted breaths/noise manually while preserving natural performance.",
+                "Check pitch and timing against the instrumental; use transparent correction only where musically needed.",
+                "Audition a gentle high-pass in the approximate 60–100 Hz region; set the cutoff by voice and proximity effect.",
+                "Check sibilance and apply de-essing only where audible; use serial or parallel compression only after gain staging.",
+                "Compare dry and processed versions at matched loudness; preserve an untouched source take.",
+            ])
+        elif role == "drums_percussion":
+            actions.extend([
+                "Check kick/snare transients, phase against other drum microphones/stems, and unwanted low-frequency rumble.",
+                "Use transient shaping or parallel compression only if the arrangement needs more impact; preserve transient detail.",
+                "Check cymbal harshness and stereo image in mono before widening.",
+            ])
+        elif role == "bass":
+            actions.extend([
+                "Check polarity and timing against the kick; audition the low end in mono.",
+                "Remove subsonic rumble only when present and keep essential low-frequency information centred.",
+                "Control uneven notes with automation or moderate compression before adding saturation.",
+            ])
+        elif role == "guitar":
+            actions.extend([
+                "Audition resonances and low-frequency masking against bass/kick; filter only unnecessary energy.",
+                "Check stereo placement and mono compatibility; preserve pick/transient detail.",
+            ])
+        elif role == "keys_synth":
+            actions.extend([
+                "Check low-mid masking against vocal and bass; use arrangement-aware EQ rather than automatic scooping.",
+                "Check stereo width, phase and mono fold-down, especially on wide pads and chorus layers.",
+            ])
+        else:
+            actions.extend([
+                "Identify the source by listening before assigning processing; filename classification is only a hint.",
+                "Check phase, frequency masking, noise and stereo compatibility in the full arrangement.",
+            ])
+
+        loudness = asset.get("loudness") or {}
+        true_peak = loudness.get("true_peak_dbtp")
+        if true_peak is not None and true_peak > -1.0:
+            actions.insert(0, "Reduce clip/pre-fader gain and re-check peaks; do not solve source clipping by relying on the master limiter.")
+        if asset.get("sample_rate_hz", 0) and asset["sample_rate_hz"] < 44100:
+            actions.append("Confirm source quality and provenance; upsampling cannot restore missing source detail.")
+        if asset.get("channels") == 1:
+            actions.append("Keep this source mono unless a deliberate stereo treatment is approved.")
+        plan.append({
+            "file": name,
+            "role": role,
+            "priority": "review",
+            "status": "AWAITING_ENGINEER_APPROVAL",
+            "source_metrics": {
+                "duration_seconds": asset.get("duration_seconds"),
+                "sample_rate_hz": asset.get("sample_rate_hz"),
+                "channels": asset.get("channels"),
+                "integrated_lufs": loudness.get("integrated_lufs"),
+                "true_peak_dbtp": true_peak,
+            },
+            "actions": actions,
+            "processing_applied": False,
+            "approval_required_before_render": True,
+        })
+
+    readable = [item for item in assets if item.get("readable") and item.get("duration_seconds")]
+    durations = [float(item["duration_seconds"]) for item in readable]
+    spread = round(max(durations) - min(durations), 4) if durations else None
+    alignment = {
+        "status": "NOT_ASSESSED" if spread is None else ("DURATION_MATCH_REVIEW_PASS" if spread <= 0.05 else "DURATION_MISMATCH_REVIEW"),
+        "duration_spread_seconds": spread,
+        "track_count": len(readable),
+        "timeline_start_policy": "Import at source timeline zero; do not shift clips automatically. Confirm alignment against transients or a reference mix.",
+        "note": "Matching duration does not prove phase or musical alignment.",
+    }
+    return {
+        "schema_version": "1.0",
+        "agent": "STEM Senior Engineer",
+        "mode": "evidence_led_non_destructive_work_order",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "automated_audio_changes_applied": False,
+        "human_approval_required": True,
+        "track_actions": plan,
+        "timeline_alignment": alignment,
+        "release_gate": "HOLD_FOR_ENGINEER_REVIEW",
+        "quality_policy": "No automatic subjective quality score, no invented 60-percent improvement claim, and no destructive processing without approval.",
+    }
+
+
 def build_studio_session(tracks, work):
     root = Path(work) / "pack" / "STEM-Studio-Session"
     report_dir = root / "Quality-Control"
@@ -149,6 +268,9 @@ def build_studio_session(tracks, work):
             rework_queue.append({"file": item["file"], "severity": "info", "issue": "Mono source", "action": "Confirm mono is intentional; do not create artificial stereo unless required."})
     rework_path = report_dir / "rework-queue.json"
     rework_path.write_text(json.dumps({"status": "OPEN_FOR_ENGINEER_REVIEW", "items": rework_queue}, indent=2), encoding="utf-8")
+    engineering_action_plan = build_engineering_action_plan(assets)
+    action_plan_path = report_dir / "engineering-action-plan.json"
+    action_plan_path.write_text(json.dumps(engineering_action_plan, indent=2), encoding="utf-8")
 
     readable_names = {item['file'] for item in assets if item['readable']}
     vocals = [Path(t) for t in tracks if Path(t).name in readable_names and VOCAL_HINTS.search(Path(t).stem)]
@@ -208,6 +330,8 @@ def build_studio_session(tracks, work):
         "asset_count": len(assets),
         "processable_asset_count": sum(1 for item in assets if item["readable"]),
         "assets": assets,
+        "timeline_alignment": engineering_action_plan["timeline_alignment"],
+        "engineering_action_plan": engineering_action_plan,
         "lead_vocal_comparison": build_lead_vocal_comparison(assets),
         "rework_queue": rework_queue,
         "vocal_assets": [p.name for p in vocals],
