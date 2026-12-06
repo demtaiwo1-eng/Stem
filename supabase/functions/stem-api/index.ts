@@ -283,9 +283,9 @@ Deno.serve(async (req: Request) => {
       if (!id || !String(b.key||"").startsWith(expectedPrefix)) return fail("The upload path does not match this STEM job.",400);
       const { data: uploaded, error: listError } = await db.storage.from(BUCKET).list("uploads/" + id);
       if (listError || !(uploaded||[]).some((x:any)=>"uploads/"+id+"/"+x.name===b.key)) return fail("The audio upload is not yet complete in private storage.",409);
-      const { data: existing } = await db.from("stem_jobs").select("id,owner_id,upload_auth_user_id").eq("id",id).maybeSingle();
+      const { data: existing } = await db.from("stem_jobs").select("id,owner_id,upload_auth_user_id,processor,source_type").eq("id",id).maybeSingle();
       if (!existing || existing.owner_id !== a.userId) return fail("Upload session not found in this account.",404);
-      const { error } = await db.from("stem_jobs").update({status:"queued",progress:3,message:"Upload saved privately. Waiting for a free Demucs CPU worker…",input_key:b.key,upload_auth_user_id:null,original_name:safe(String(b.name||"audio.wav")),output_format:b.outputFormat==="mp3"?"mp3":"wav",input_size_bytes:Number(b.sizeBytes||0),input_content_type:String(b.contentType||"application/octet-stream"),source_type:b.sourceType==="zip"?"zip":"audio",processor:b.processor==="studio-engineer"?"studio-engineer":"cloud-demucs"}).eq("id",id);
+      const { error } = await db.from("stem_jobs").update({status:"queued",progress:3,message:"Upload saved privately. Waiting for a free Demucs CPU worker…",input_key:b.key,upload_auth_user_id:null,original_name:safe(String(b.name||"audio.wav")),output_format:b.outputFormat==="mp3"?"mp3":"wav",input_size_bytes:Number(b.sizeBytes||0),input_content_type:String(b.contentType||"application/octet-stream"),source_type:existing.source_type||"audio",processor:existing.processor||"cloud-demucs"}).eq("id",id);
       if (error) throw error;
       await deleteStorageIdentity(existing.upload_auth_user_id);
       const workerDispatch = await triggerImmediateWorker();
