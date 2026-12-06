@@ -56,6 +56,59 @@ def loudness_probe(path):
     }
 
 
+def build_lead_vocal_comparison(assets):
+    """Prepare a transparent A/B review; never invent a subjective vocal-quality score."""
+    vocal_assets = [item for item in assets if item.get("readable") and VOCAL_HINTS.search(item.get("file", ""))]
+    reference_terms = re.compile(r"(reference|original|guide|demo|scratch)", re.I)
+    take_terms = re.compile(r"(re[-_ ]?record|retake|new[-_ ]?lead|artist[-_ ]?lead|final[-_ ]?lead|take[-_ ]?\d+)", re.I)
+    reference = next((item for item in vocal_assets if reference_terms.search(item["file"])), None)
+    artist_take = next((item for item in vocal_assets if take_terms.search(item["file"]) and item is not reference), None)
+    rubric = [
+        "Pitch accuracy and intentional tuning",
+        "Timing, groove and phrase alignment",
+        "Tone, resonance and vocal consistency",
+        "Diction, intelligibility and phrasing",
+        "Dynamics, breath control and noise",
+        "Emotional delivery and artistic identity",
+        "Artifact-free processing and mix compatibility",
+    ]
+    target = "Aim for at least 60% fewer agreed, documented performance/technical defects than the reference; this is a review target, not an automatically measurable claim that the new vocal is 60% better."
+    if not reference or not artist_take:
+        return {
+            "status": "AWAITING_ARTIST_TAKE" if reference else "AWAITING_REFERENCE_AND_ARTIST_TAKE",
+            "reference_file": reference["file"] if reference else None,
+            "artist_take_file": artist_take["file"] if artist_take else None,
+            "improvement_target": target,
+            "review_rubric": rubric,
+            "required_method": "Level-match the two takes, align the same song section, audition blind on headphones and monitors, then record engineer/artist ratings for each rubric item.",
+            "automated_subjective_score": None,
+        }
+    ref_loudness = reference.get("loudness") or {}
+    take_loudness = artist_take.get("loudness") or {}
+    ref_lufs = ref_loudness.get("integrated_lufs")
+    take_lufs = take_loudness.get("integrated_lufs")
+    return {
+        "status": "READY_FOR_ENGINEER_A_B_REVIEW",
+        "reference_file": reference["file"],
+        "artist_take_file": artist_take["file"],
+        "reference_duration_seconds": reference.get("duration_seconds"),
+        "artist_take_duration_seconds": artist_take.get("duration_seconds"),
+        "integrated_lufs": {
+            "reference": ref_lufs,
+            "artist_take": take_lufs,
+            "difference_lu": round(take_lufs - ref_lufs, 2) if ref_lufs is not None and take_lufs is not None else None,
+        },
+        "true_peak_dbtp": {
+            "reference": ref_loudness.get("true_peak_dbtp"),
+            "artist_take": take_loudness.get("true_peak_dbtp"),
+        },
+        "improvement_target": target,
+        "review_rubric": rubric,
+        "required_method": "Level-match before comparison, align the same section, audition blind on headphones and monitors, and document engineer/artist ratings. Loudness and peak differences are technical context, not proof of better singing.",
+        "automated_subjective_score": None,
+    }
+
+
 def build_studio_session(tracks, work):
     root = Path(work) / "pack" / "STEM-Studio-Session"
     report_dir = root / "Quality-Control"
@@ -155,6 +208,7 @@ def build_studio_session(tracks, work):
         "asset_count": len(assets),
         "processable_asset_count": sum(1 for item in assets if item["readable"]),
         "assets": assets,
+        "lead_vocal_comparison": build_lead_vocal_comparison(assets),
         "rework_queue": rework_queue,
         "vocal_assets": [p.name for p in vocals],
         "backing_vocal_candidates": [p.name for p in backing],
