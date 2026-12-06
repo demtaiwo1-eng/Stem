@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from studio_session import build_engineering_action_plan, read_production_type_from_zip
+from studio_session import build_engineering_action_plan, build_lead_vocal_comparison, read_production_type_from_zip
 
 
 class EngineeringActionPlanTests(unittest.TestCase):
@@ -53,6 +53,23 @@ class EngineeringActionPlanTests(unittest.TestCase):
             with zipfile.ZipFile(package, "w") as archive:
                 archive.writestr("notes.txt", "no production profile")
             self.assertEqual(read_production_type_from_zip(package), "music")
+
+    def test_artist_take_matches_extracted_lead_vocal_without_manual_rename(self):
+        report = build_lead_vocal_comparison([
+            {
+                "file": "song_lead_vocals.wav", "readable": True, "duration_seconds": 30.0,
+                "loudness": {"integrated_lufs": -17.0, "true_peak_dbtp": -1.2},
+            },
+            {
+                "file": "Lead vocal take 1.webm", "readable": True, "duration_seconds": 30.0,
+                "loudness": {"integrated_lufs": -19.0, "true_peak_dbtp": -1.5},
+            },
+        ])
+        self.assertEqual(report["status"], "READY_FOR_ENGINEER_A_B_REVIEW")
+        self.assertEqual(report["reference_file"], "song_lead_vocals.wav")
+        self.assertEqual(report["artist_take_file"], "Lead vocal take 1.webm")
+        self.assertEqual(report["reference_selection_method"], "lead_vocal_stem_fallback")
+        self.assertIsNone(report["automated_subjective_score"])
 
     def test_unreadable_asset_is_blocked(self):
         plan = build_engineering_action_plan([
