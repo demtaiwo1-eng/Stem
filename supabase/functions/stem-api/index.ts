@@ -210,7 +210,7 @@ Deno.serve(async (req: Request) => {
         await db.from("stem_project_assets").delete().eq("project_id",id).eq("owner_id",a.userId);
         const { error: ae } = await db.from("stem_project_assets").insert(rows);
         if (ae) throw ae;
-        const newKeys = new Set(rows.map(x=>x.object_key));
+        const newKeys = new Set(rows.map((x:any)=>x.object_key));
         const obsolete = (oldAssets||[]).map((x:any)=>x.object_key).filter((key:string)=>!newKeys.has(key));
         if (obsolete.length) await db.storage.from(BUCKET).remove(obsolete);
         const { data: sessions } = await db.from("stem_upload_sessions").delete().eq("project_id",id).eq("owner_id",a.userId).select("auth_user_id");
