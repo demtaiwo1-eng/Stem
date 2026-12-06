@@ -6,10 +6,30 @@ from unittest.mock import patch
 
 os.environ.setdefault("STEM_API_BASE", "https://example.invalid")
 import app
-from studio_session import build_lead_vocal_comparison
+from studio_session import build_engineering_action_plan, build_lead_vocal_comparison
 
 
 class SeniorEngineerZipTests(unittest.TestCase):
+    def test_action_plan_classifies_tracks_and_keeps_processing_non_destructive(self):
+        plan = build_engineering_action_plan([
+            {"file": "Lead_Vocal.wav", "readable": True, "duration_seconds": 60.0,
+             "sample_rate_hz": 48000, "channels": 1,
+             "loudness": {"integrated_lufs": -18.0, "true_peak_dbtp": -0.5}},
+            {"file": "Backing_Harmony.wav", "readable": True, "duration_seconds": 60.0,
+             "sample_rate_hz": 48000, "channels": 2, "loudness": {}},
+            {"file": "Drums.wav", "readable": True, "duration_seconds": 59.8,
+             "sample_rate_hz": 44100, "channels": 2, "loudness": {}},
+        ])
+        roles = {item["file"]: item["role"] for item in plan["track_actions"]}
+        self.assertEqual(roles["Lead_Vocal.wav"], "lead_vocal")
+        self.assertEqual(roles["Backing_Harmony.wav"], "backing_vocal")
+        self.assertEqual(roles["Drums.wav"], "drums_percussion")
+        lead = next(item for item in plan["track_actions"] if item["file"] == "Lead_Vocal.wav")
+        self.assertFalse(lead["processing_applied"])
+        self.assertTrue(lead["approval_required_before_render"])
+        self.assertEqual(plan["timeline_alignment"]["status"], "DURATION_MISMATCH_REVIEW")
+        self.assertEqual(plan["release_gate"], "HOLD_FOR_ENGINEER_REVIEW")
+
     def test_lead_vocal_comparison_sets_human_scored_60_percent_target(self):
         report = build_lead_vocal_comparison([
             {"file": "original_reference_vocals.wav", "readable": True, "duration_seconds": 60.0,
@@ -71,9 +91,11 @@ class SeniorEngineerZipTests(unittest.TestCase):
             payload = complete.kwargs["json"]
             self.assertEqual(payload["processor"], "studio-engineer")
             self.assertFalse(payload["studioReport"]["demucs_reseparation"])
-            self.assertEqual(len(payload["files"]), 4)
+            self.assertEqual(len(payload["files"]), 5)
             self.assertTrue(payload["studioReport"]["quality_gate"]["human_signoff_required"])
             self.assertTrue((work / "pack" / "STEM-Studio-Session" / "DAW-Handoff" / "FL-Studio-Import-Map.csv").exists())
+            self.assertTrue((work / "pack" / "STEM-Studio-Session" / "Quality-Control" / "engineering-action-plan.json").exists())
+            self.assertIn("engineering_action_plan", payload["studioReport"])
 
 
 if __name__ == "__main__":
