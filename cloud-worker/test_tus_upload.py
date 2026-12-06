@@ -47,6 +47,7 @@ class TusCreationHeaderTests(unittest.TestCase):
             }
             with patch.dict(os.environ, {
                 "STEM_STORAGE_URL": "https://project.storage.supabase.co",
+                "STEM_SUPABASE_URL": "https://project.supabase.co",
                 "STEM_SUPABASE_ANON_KEY": "test-publishable-key",
             }):
                 namespace["upload_tus"](upload, file_path)
