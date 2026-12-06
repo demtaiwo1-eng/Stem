@@ -409,12 +409,121 @@ def report_failure(job_id, error):
         log.exception("Could not report failure for job %s", job_id)
 
 
+def handle_studio_engineer_job(job, source, work):
+    """Inspect a supplied multitrack ZIP without re-separating its already-separated stems."""
+    api("POST", f"/api/worker/jobs/{job['id']}/progress",
+        json={"progress": 18, "message": "Safely extracting the production ZIP and inspecting its audio tracks."})
+    tracks = extract_tracks(source, job, work)
+    if not tracks:
+        raise RuntimeError("The ZIP did not contain supported audio tracks.")
+    report = build_studio_session(tracks, work)
+    readable = [track for track, asset in zip(tracks, report["assets"]) if asset.get("readable")]
+    if not readable:
+        raise RuntimeError("No readable audio tracks were found in this ZIP.")
+    report["workflow"] = "senior-engineer-post-production-ingest"
+    report["processing_mode"] = "inspect-existing-stems"
+    report["demucs_reseparation"] = False
+    report["source_package"] = job["name"]
+    report["quality_gate"]["status"] = "HOLD_FOR_ENGINEER_REVIEW"
+    report["quality_gate"]["release_ready"] = False
+    report["quality_gate"]["human_signoff_required"] = True
+    report["limitations"].append(
+        "This ingest mode inspects and prepares supplied stems; it deliberately does not run source separation again."
+    )
+
+    handoff = work / "pack" / "STEM-Studio-Session" / "DAW-Handoff"
+    handoff.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema_version": "1.0",
+        "session_name": Path(job["name"]).stem,
+        "source_package": job["name"],
+        "timeline_origin_seconds": 0,
+        "alignment_policy": "All supplied files are imported at timeline zero; preserve embedded silence and verify sync against the reference.",
+        "tracks": [
+            {
+                "file": item["file"],
+                "role_hint": item.get("filename_role_hint", "unclassified"),
+                "duration_seconds": item.get("duration_seconds"),
+                "sample_rate_hz": item.get("sample_rate_hz"),
+                "channels": item.get("channels"),
+                "readable": item.get("readable", False),
+            }
+            for item in report["assets"]
+        ],
+        "fl_studio": {
+            "native_flp_generated": False,
+            "reason": "A genuine FL Studio .flp must be authored and validated by FL Studio itself. This CPU worker does not run the proprietary DAW.",
+            "handoff": "Use the supplied track map and imported WAV/audio files to build or populate the FL Studio project."
+        }
+    }
+    manifest_path = handoff / "session-manifest.json"
+    manifest_path.write_text(__import__("json").dumps(manifest, indent=2), encoding="utf-8")
+    map_path = handoff / "FL-Studio-Import-Map.csv"
+    import csv
+    with map_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Track", "Role hint", "Timeline start (seconds)", "Duration (seconds)", "Sample rate (Hz)", "Channels", "Readable"])
+        for item in manifest["tracks"]:
+            writer.writerow([item["file"], item["role_hint"], 0, item["duration_seconds"] or "", item["sample_rate_hz"] or "", item["channels"] or "", item["readable"]])
+    guide_path = handoff / "FL-Studio-Project-Preparation.txt"
+    guide_path.write_text(
+        "STEM SENIOR ENGINEER — FL STUDIO HANDOFF\\n\\n"
+        "The supplied ZIP was extracted and its audio tracks inspected. Existing stems were not separated again.\\n"
+        "Import the original stem files into FL Studio at bar 1 / timeline zero, retain their source start positions, "
+        "and use the CSV map to assign track names and roles.\\n\\n"
+        "This package does not contain a fabricated .flp file. A native FL Studio project must be created and saved "
+        "by FL Studio, then returned to STEM with the processed lead vocal and final mix.\\n",
+        encoding="utf-8"
+    )
+    qc_dir = work / "pack" / "STEM-Studio-Session" / "Quality-Control"
+    qc_dir.mkdir(parents=True, exist_ok=True)
+    report_path = qc_dir / "studio-session-report.json"
+    report_path.write_text(__import__("json").dumps(report, indent=2), encoding="utf-8")
+
+    api("POST", f"/api/worker/jobs/{job['id']}/progress",
+        json={"progress": 78, "message": "Senior Engineer inspection complete. Preparing the DAW handoff and quality report."})
+    archive_path = make_archive(work)
+    archive_key = ""
+    if archive_path.stat().st_size <= 45 * 1024 * 1024:
+        archive_key = upload_result_file(job["id"], archive_path, "application/zip")
+
+    files = []
+    for path, stem, content_type in [
+        (report_path, "studio_report", "application/json"),
+        (manifest_path, "session_manifest", "application/json"),
+        (map_path, "fl_studio_import_map", "text/csv"),
+        (guide_path, "engineer_guide", "text/plain"),
+    ]:
+        key = upload_result_file(job["id"], path, content_type)
+        files.append({
+            "track": "Senior Engineer",
+            "stem": stem,
+            "fileName": path.name,
+            "key": key,
+            "sizeBytes": path.stat().st_size,
+            "contentType": content_type,
+        })
+    api("POST", f"/api/worker/jobs/{job['id']}/complete", json={
+        "archiveKey": archive_key,
+        "files": files,
+        "model": "session-inspection",
+        "outputFormat": "wav",
+        "processor": "studio-engineer",
+        "studioReport": report,
+    }, timeout=60)
+    log.info("Senior Engineer ZIP ingest complete: %s tracks; %s review items; no Demucs re-separation.",
+             len(readable), len(report.get("rework_queue", [])))
+
+
 def handle_job(job):
     job_id = job["id"]
     with tempfile.TemporaryDirectory(prefix="stem-github-actions-") as temp:
         work = Path(temp)
         source = work / (safe_track_name(job["name"]) + (Path(job["name"]).suffix.lower() or ".audio"))
         download_input(job, source)
+        if job.get("processor") == "studio-engineer":
+            handle_studio_engineer_job(job, source, work)
+            return
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 15, "message": "Audio downloaded. Preparing tracks for CPU separation."})
         tracks = extract_tracks(source, job, work)
         api("POST", f"/api/worker/jobs/{job_id}/progress", json={"progress": 18, "message": "Inspecting session assets, vocal roles and engineering risks."})
