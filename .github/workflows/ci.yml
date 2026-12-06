@@ -23,6 +23,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Set up Deno for Supabase Edge Function validation
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check Supabase STEM API Edge Function
+        run: deno check --no-lock supabase/functions/stem-api/index.ts
       - name: Install production dependencies
         run: npm install --omit=dev
       - name: Check server and browser JavaScript syntax
