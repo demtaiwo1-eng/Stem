@@ -63,6 +63,17 @@ def build_lead_vocal_comparison(assets):
     take_terms = re.compile(r"(re[-_ ]?record|retake|new[-_ ]?lead|artist[-_ ]?lead|final[-_ ]?lead|take[-_ ]?\d+)", re.I)
     reference = next((item for item in vocal_assets if reference_terms.search(item["file"])), None)
     artist_take = next((item for item in vocal_assets if take_terms.search(item["file"]) and item is not reference), None)
+    reference_selection_method = "explicit_reference_filename" if reference else None
+    if not reference and artist_take:
+        reference = next((item for item in vocal_assets
+                          if item is not artist_take and re.search(r"lead", item["file"], re.I)), None)
+        if reference:
+            reference_selection_method = "lead_vocal_stem_fallback"
+        else:
+            reference = next((item for item in vocal_assets
+                              if item is not artist_take and not take_terms.search(item["file"])), None)
+            if reference:
+                reference_selection_method = "first_non_take_vocal_fallback"
     rubric = [
         "Pitch accuracy and intentional tuning",
         "Timing, groove and phrase alignment",
@@ -77,6 +88,7 @@ def build_lead_vocal_comparison(assets):
         return {
             "status": "AWAITING_ARTIST_TAKE" if reference else "AWAITING_REFERENCE_AND_ARTIST_TAKE",
             "reference_file": reference["file"] if reference else None,
+            "reference_selection_method": reference_selection_method,
             "artist_take_file": artist_take["file"] if artist_take else None,
             "improvement_target": target,
             "review_rubric": rubric,
@@ -90,6 +102,7 @@ def build_lead_vocal_comparison(assets):
     return {
         "status": "READY_FOR_ENGINEER_A_B_REVIEW",
         "reference_file": reference["file"],
+        "reference_selection_method": reference_selection_method,
         "artist_take_file": artist_take["file"],
         "reference_duration_seconds": reference.get("duration_seconds"),
         "artist_take_duration_seconds": artist_take.get("duration_seconds"),
