@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
-from studio_session import build_engineering_action_plan, build_studio_session, write_mixdown_handoff
+from studio_session import build_engineering_action_plan, build_studio_session, read_production_type_from_zip, write_mixdown_handoff
 from stem_qc import inspect_stem, probe_audio
 from vocal_layers import resolve_vocal_pair
 
@@ -416,7 +416,9 @@ def handle_studio_engineer_job(job, source, work):
     tracks = extract_tracks(source, job, work)
     if not tracks:
         raise RuntimeError("The ZIP did not contain supported audio tracks.")
-    report = build_studio_session(tracks, work)
+    production_type = read_production_type_from_zip(source)
+    report = build_studio_session(tracks, work, production_type=production_type)
+    report["production_type"] = production_type
     readable = [track for track, asset in zip(tracks, report["assets"]) if asset.get("readable")]
     if not readable:
         raise RuntimeError("No readable audio tracks were found in this ZIP.")
