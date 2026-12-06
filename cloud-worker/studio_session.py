@@ -109,8 +109,62 @@ def build_lead_vocal_comparison(assets):
     }
 
 
-def build_engineering_action_plan(assets):
+def read_production_type_from_zip(source):
+    """Read a small optional STEM production brief without extracting arbitrary files."""
+    import zipfile
+    allowed = {"music", "advertisement", "jingle", "voiceover", "podcast", "other"}
+    try:
+        with zipfile.ZipFile(source) as archive:
+            candidates = [name for name in archive.namelist()
+                          if name.replace("\\", "/").lower().endswith("stem-studio-session/production-brief.json")
+                          or name.lower() == "production-brief.json"]
+            if not candidates:
+                return "music"
+            info = archive.getinfo(candidates[0])
+            if info.file_size > 64 * 1024:
+                return "music"
+            brief = json.loads(archive.read(candidates[0]).decode("utf-8"))
+            value = str(brief.get("production_type", "music")).strip().lower()
+            return value if value in allowed else "music"
+    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError, OSError):
+        return "music"
+
+
+def build_engineering_action_plan(assets, production_type="music"):
     """Create an evidence-led, non-destructive engineer work order for each supplied track."""
+    allowed = {"music", "advertisement", "jingle", "voiceover", "podcast", "other"}
+    production_type = production_type if production_type in allowed else "music"
+    directives = {
+        "music": [
+            "Protect the arrangement, dynamics and emotional impact; do not force every section to the same density.",
+            "Check lead-vocal intelligibility against the full instrumental and preserve instrumental detail.",
+            "Prepare lossless master and platform-specific versions only after the delivery brief is confirmed.",
+        ],
+        "advertisement": [
+            "Prioritise immediate spoken-message intelligibility and brand-name pronunciation over loudness alone.",
+            "Check music and effects do not mask voiceover, legal copy or the call to action.",
+            "Prepare requested short and long edits; verify the named broadcaster/platform loudness and peak specification.",
+        ],
+        "jingle": [
+            "Prioritise hook recognition, memorable vocal phrasing and clear brand/sonic-logo presentation.",
+            "Check the opening and ending work cleanly as standalone short-form assets.",
+            "Prepare alternate durations and instrumental/no-vocal versions if required by the campaign brief.",
+        ],
+        "voiceover": [
+            "Prioritise clean dialogue, natural tone, consistent proximity and intelligibility on small speakers.",
+            "Inspect breaths, clicks, plosives, room tone and sibilance; avoid aggressive denoising artifacts.",
+            "Keep music beds below speech and deliver the exact mono/stereo and loudness format requested.",
+        ],
+        "podcast": [
+            "Prioritise consistent dialogue level, low noise, natural voice tone and intelligibility across speakers.",
+            "Check mono compatibility and avoid music beds or effects masking speech.",
+            "Match the platform's requested integrated loudness and true-peak limits; preserve a lossless archive master.",
+        ],
+        "other": [
+            "Confirm the intended audience, playback environment and delivery specification before processing.",
+            "Do not apply genre-specific processing until the source and production purpose have been identified.",
+        ],
+    }
     plan = []
     for asset in assets:
         name = asset.get("file", "unnamed audio")
@@ -217,6 +271,8 @@ def build_engineering_action_plan(assets):
     return {
         "schema_version": "1.0",
         "agent": "STEM Senior Engineer",
+        "production_type": production_type,
+        "production_directives": directives[production_type],
         "mode": "evidence_led_non_destructive_work_order",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "automated_audio_changes_applied": False,
@@ -228,7 +284,7 @@ def build_engineering_action_plan(assets):
     }
 
 
-def build_studio_session(tracks, work):
+def build_studio_session(tracks, work, production_type="music"):
     root = Path(work) / "pack" / "STEM-Studio-Session"
     report_dir = root / "Quality-Control"
     vocal_dir = root / "Vocal-Arrangements"
@@ -268,7 +324,7 @@ def build_studio_session(tracks, work):
             rework_queue.append({"file": item["file"], "severity": "info", "issue": "Mono source", "action": "Confirm mono is intentional; do not create artificial stereo unless required."})
     rework_path = report_dir / "rework-queue.json"
     rework_path.write_text(json.dumps({"status": "OPEN_FOR_ENGINEER_REVIEW", "items": rework_queue}, indent=2), encoding="utf-8")
-    engineering_action_plan = build_engineering_action_plan(assets)
+    engineering_action_plan = build_engineering_action_plan(assets, production_type=production_type)
     action_plan_path = report_dir / "engineering-action-plan.json"
     action_plan_path.write_text(json.dumps(engineering_action_plan, indent=2), encoding="utf-8")
 
@@ -330,6 +386,8 @@ def build_studio_session(tracks, work):
         "asset_count": len(assets),
         "processable_asset_count": sum(1 for item in assets if item["readable"]),
         "assets": assets,
+        "production_type": production_type,
+        "production_directives": engineering_action_plan["production_directives"],
         "timeline_alignment": engineering_action_plan["timeline_alignment"],
         "engineering_action_plan": engineering_action_plan,
         "lead_vocal_comparison": build_lead_vocal_comparison(assets),
