@@ -9,6 +9,10 @@ Upload one ZIP containing aligned audio files plus supported session references:
 
 The worker currently processes up to 20 audio tracks and 250 archive files, with a 1 GiB unpacked-size ceiling by default. These are configurable through `STEM_MAX_TRACKS`, `STEM_MAX_SESSION_FILES` and `STEM_MAX_UNPACKED_BYTES`. Unsafe archive paths are rejected. Supported project/document assets are retained in the output archive; unsupported extensions are skipped.
 
+## FL Studio 21 handoff
+
+The Senior Engineer package targets FL Studio 21 and includes a WAV track inventory, role hints, duration/sample-rate/channel metadata, timeline-zero alignment instructions and a CSV import map. Import the WAV files into the Playlist at bar 1, route each clip to its own Mixer insert, and save the native `.flp` from FL Studio 21. STEM deliberately does not fabricate a native `.flp`: the CPU worker does not run FL Studio and no FL Studio-authored template is available to validate. The package includes the audio and import instructions so the project can be assembled safely in FL Studio 21.
+
 ## Automated preparation
 
 1. Validate ZIP paths, archive size and track count.
