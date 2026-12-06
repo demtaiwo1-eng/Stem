@@ -33,6 +33,7 @@ const cors = {
   "Access-Control-Allow-Origin": ORIGIN,
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Expose-Headers": "Content-Disposition, Content-Length",
   "Vary": "Origin",
 };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -67,7 +68,7 @@ async function signedDownload(key: string, expiresIn = 3600) {
   if (error) throw error;
   return data.signedUrl;
 }
-async function triggerImmediateWorker() {
+async function triggerImmediateWorker(): Promise<{ triggered: boolean; reason?: string; status?: number; detail?: string }> {
   const token = Deno.env.get("GITHUB_WORKFLOW_TOKEN") || "";
   if (!token) {
     console.error("STEM_WORKER_DISPATCH", JSON.stringify({ triggered:false, reason:"missing_dispatch_secret" }));
@@ -199,17 +200,17 @@ Deno.serve(async (req: Request) => {
         const assets = Array.isArray(b.assets) ? b.assets : [];
         if (!metadata || !Array.isArray(metadata.tracks) || assets.length !== metadata.tracks.length || !assets.length) return fail("Every project track must have a matching uploaded audio asset.");
         const rows = assets.map((x:any,i:number)=>({ project_id:id, owner_id:a.userId, object_key:String(x.path), file_name:safe(String(x.fileName)), content_type:String(x.contentType||"audio/wav"), size_bytes:Number(x.sizeBytes||0), track_index:i }));
-        if (rows.some(x=>!x.object_key.startsWith("studio-projects/"+a.userId+"/"+id+"/"))) return fail("A project audio object is outside this account's private folder.",403);
+        if (rows.some((x:any)=>!x.object_key.startsWith("studio-projects/"+a.userId+"/"+id+"/"))) return fail("A project audio object is outside this account's private folder.",403);
         const { data: existingObjects } = await db.storage.from(BUCKET).list("studio-projects/"+a.userId+"/"+id);
         const storedNames = new Set((existingObjects||[]).map((x:any)=>"studio-projects/"+a.userId+"/"+id+"/"+x.name));
-        if (rows.some(x=>!storedNames.has(x.object_key))) return fail("One or more project audio files have not finished uploading.",409);
+        if (rows.some((x:any)=>!storedNames.has(x.object_key))) return fail("One or more project audio files have not finished uploading.",409);
         const { data: oldAssets } = await db.from("stem_project_assets").select("object_key").eq("project_id",id).eq("owner_id",a.userId);
-        const { error: pe } = await db.from("stem_projects").upsert({ id, owner_id:a.userId, name, metadata:{...metadata,assets:rows.map(x=>({key:x.object_key,fileName:x.file_name,contentType:x.content_type,sizeBytes:x.size_bytes,trackIndex:x.track_index}))}, updated_at:new Date().toISOString() }, { onConflict:"id" });
+        const { error: pe } = await db.from("stem_projects").upsert({ id, owner_id:a.userId, name, metadata:{...metadata,assets:rows.map((x:any)=>({key:x.object_key,fileName:x.file_name,contentType:x.content_type,sizeBytes:x.size_bytes,trackIndex:x.track_index}))}, updated_at:new Date().toISOString() }, { onConflict:"id" });
         if (pe) throw pe;
         await db.from("stem_project_assets").delete().eq("project_id",id).eq("owner_id",a.userId);
         const { error: ae } = await db.from("stem_project_assets").insert(rows);
         if (ae) throw ae;
-        const newKeys = new Set(rows.map(x=>x.object_key));
+        const newKeys = new Set(rows.map((x:any)=>x.object_key));
         const obsolete = (oldAssets||[]).map((x:any)=>x.object_key).filter((key:string)=>!newKeys.has(key));
         if (obsolete.length) await db.storage.from(BUCKET).remove(obsolete);
         const { data: sessions } = await db.from("stem_upload_sessions").delete().eq("project_id",id).eq("owner_id",a.userId).select("auth_user_id");
@@ -419,6 +420,36 @@ Deno.serve(async (req: Request) => {
       const m=data.result_manifest||{};
       const files=await Promise.all((m.files||[]).map(async(x:any)=>({...x,streamUrl:await signedDownload(x.objectKey,3600)})));
       return json({...m,files,studioAssets:[]});
+    }
+    const stemDownload=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/stems\/(\d+)$/i);
+    if(stemDownload&&req.method==="GET"){
+      const a=await auth(req);if(!a)return fail("Sign in to download your private stem.",401);
+      const {data,error}=await db.from("stem_jobs").select("status,result_manifest").eq("id",stemDownload[1]).eq("owner_id",a.userId).maybeSingle();
+      if(error)throw error;if(!data||data.status!=="completed")return fail("The stem is not ready for this account.",404);
+      const files=Array.isArray(data.result_manifest?.files)?data.result_manifest.files:[];
+      const index=Number(stemDownload[2]);
+      if(!Number.isSafeInteger(index)||index<0||index>=files.length)return fail("Stem not found.",404);
+      const file=files[index];const key=String(file.objectKey||"");
+      if(!key.startsWith("results/"+stemDownload[1]+"/"))return fail("Stem not found.",404);
+      const {data:audio,error:downloadError}=await db.storage.from(BUCKET).download(key);
+      if(downloadError||!audio)return fail("The stored stem could not be downloaded.",404);
+      const fileName=safe(String(file.fileName||String(file.stem||"stem")+".wav"));
+      const contentType=fileName.toLowerCase().endsWith(".mp3")?"audio/mpeg":"audio/wav";
+      return new Response(audio,{status:200,headers:{...cors,"Content-Type":contentType,"Content-Disposition":'attachment; filename="'+fileName+'"',"Content-Length":String(audio.size),"Cache-Control":"private, no-store"}});
+    }
+    const completeDownload=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/download$/i);
+    if(completeDownload&&req.method==="GET"){
+      const a=await auth(req);if(!a)return fail("Sign in to download your complete stem pack.",401);
+      const {data,error}=await db.from("stem_jobs").select("status,result_key,original_name").eq("id",completeDownload[1]).eq("owner_id",a.userId).maybeSingle();
+      if(error)throw error;if(!data||data.status!=="completed")return fail("The complete stem pack is not ready for this account.",404);
+      if(!data.result_key)return fail("No stored ZIP is available for this job; build the pack from its individual stems.",404);
+      const key=String(data.result_key);
+      if(!key.startsWith("results/"+completeDownload[1]+"/"))return fail("The stored stem pack was not found.",404);
+      const {data:archive,error:archiveError}=await db.storage.from(BUCKET).download(key);
+      if(archiveError||!archive)return fail("The stored stem pack could not be downloaded.",404);
+      const base=safe(String(data.original_name||"audio")).replace(/\.[^.]+$/,"");
+      const fileName="STEM-"+base+"-stems.zip";
+      return new Response(archive,{status:200,headers:{...cors,"Content-Type":"application/zip","Content-Disposition":'attachment; filename="'+fileName+'"',"Content-Length":String(archive.size),"Cache-Control":"private, no-store"}});
     }
     return fail("STEM API route not found.",404);
   } catch (e) {
