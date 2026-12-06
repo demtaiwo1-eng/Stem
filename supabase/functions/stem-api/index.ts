@@ -68,7 +68,7 @@ async function signedDownload(key: string, expiresIn = 3600) {
   if (error) throw error;
   return data.signedUrl;
 }
-async function triggerImmediateWorker() {
+async function triggerImmediateWorker(): Promise<{ triggered: boolean; reason?: string; status?: number; detail?: string }> {
   const token = Deno.env.get("GITHUB_WORKFLOW_TOKEN") || "";
   if (!token) {
     console.error("STEM_WORKER_DISPATCH", JSON.stringify({ triggered:false, reason:"missing_dispatch_secret" }));
@@ -200,12 +200,12 @@ Deno.serve(async (req: Request) => {
         const assets = Array.isArray(b.assets) ? b.assets : [];
         if (!metadata || !Array.isArray(metadata.tracks) || assets.length !== metadata.tracks.length || !assets.length) return fail("Every project track must have a matching uploaded audio asset.");
         const rows = assets.map((x:any,i:number)=>({ project_id:id, owner_id:a.userId, object_key:String(x.path), file_name:safe(String(x.fileName)), content_type:String(x.contentType||"audio/wav"), size_bytes:Number(x.sizeBytes||0), track_index:i }));
-        if (rows.some(x=>!x.object_key.startsWith("studio-projects/"+a.userId+"/"+id+"/"))) return fail("A project audio object is outside this account's private folder.",403);
+        if (rows.some((x:any)=>!x.object_key.startsWith("studio-projects/"+a.userId+"/"+id+"/"))) return fail("A project audio object is outside this account's private folder.",403);
         const { data: existingObjects } = await db.storage.from(BUCKET).list("studio-projects/"+a.userId+"/"+id);
         const storedNames = new Set((existingObjects||[]).map((x:any)=>"studio-projects/"+a.userId+"/"+id+"/"+x.name));
-        if (rows.some(x=>!storedNames.has(x.object_key))) return fail("One or more project audio files have not finished uploading.",409);
+        if (rows.some((x:any)=>!storedNames.has(x.object_key))) return fail("One or more project audio files have not finished uploading.",409);
         const { data: oldAssets } = await db.from("stem_project_assets").select("object_key").eq("project_id",id).eq("owner_id",a.userId);
-        const { error: pe } = await db.from("stem_projects").upsert({ id, owner_id:a.userId, name, metadata:{...metadata,assets:rows.map(x=>({key:x.object_key,fileName:x.file_name,contentType:x.content_type,sizeBytes:x.size_bytes,trackIndex:x.track_index}))}, updated_at:new Date().toISOString() }, { onConflict:"id" });
+        const { error: pe } = await db.from("stem_projects").upsert({ id, owner_id:a.userId, name, metadata:{...metadata,assets:rows.map((x:any)=>({key:x.object_key,fileName:x.file_name,contentType:x.content_type,sizeBytes:x.size_bytes,trackIndex:x.track_index}))}, updated_at:new Date().toISOString() }, { onConflict:"id" });
         if (pe) throw pe;
         await db.from("stem_project_assets").delete().eq("project_id",id).eq("owner_id",a.userId);
         const { error: ae } = await db.from("stem_project_assets").insert(rows);
