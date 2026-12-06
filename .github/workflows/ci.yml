@@ -29,6 +29,25 @@ jobs:
           deno-version: v2.x
       - name: Check Supabase STEM API Edge Function
         run: deno check --node-modules-dir=auto --no-lock supabase/functions/stem-api/index.ts
+      - name: Validate public Suno import security and private queue contract
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const api = fs.readFileSync('supabase/functions/stem-api/index.ts', 'utf8');
+          for (const marker of [
+            'async function resolveSunoAudio',
+            'https://cdn1.suno.ai/',
+            'supplied.protocol !== "https:"',
+            'b.confirmRights !== true',
+            'contentType: "audio/mpeg"',
+            'db.storage.from(BUCKET).upload(key, imported.audio',
+            'processor: "cloud-demucs"',
+            'triggerImmediateWorker()'
+          ]) assert.ok(api.includes(marker), 'Missing safe Suno import contract: ' + marker);
+          assert.ok(!api.includes('suno.com/login'), 'The importer must not request Suno credentials.');
+          console.log('Suno URL validation, rights confirmation, MP3 validation, private storage and worker queue checks passed.');
+          NODE
       - name: Check server and browser JavaScript syntax
         run: npm run check
       - name: Check audio worker Python syntax
