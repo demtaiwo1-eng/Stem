@@ -453,9 +453,10 @@ def handle_studio_engineer_job(job, source, work):
             for item in report["assets"]
         ],
         "fl_studio": {
+            "target_version": "21",
             "native_flp_generated": False,
-            "reason": "A genuine FL Studio .flp must be authored and validated by FL Studio itself. This CPU worker does not run the proprietary DAW.",
-            "handoff": "Use the supplied track map and imported WAV/audio files to build or populate the FL Studio project."
+            "reason": "A genuine FL Studio .flp must be authored and validated by FL Studio itself. This CPU worker does not run the proprietary DAW, and no FL Studio-authored template was supplied.",
+            "handoff": "This package is prepared for FL Studio 21: import the supplied WAV/audio files at bar 1, use the CSV track map, preserve source alignment, then save the native project from FL Studio 21."
         }
     }
     manifest_path = handoff / "session-manifest.json"
