@@ -6,9 +6,28 @@ from unittest.mock import patch
 
 os.environ.setdefault("STEM_API_BASE", "https://example.invalid")
 import app
+from studio_session import build_lead_vocal_comparison
 
 
 class SeniorEngineerZipTests(unittest.TestCase):
+    def test_lead_vocal_comparison_sets_human_scored_60_percent_target(self):
+        report = build_lead_vocal_comparison([
+            {"file": "original_reference_vocals.wav", "readable": True, "duration_seconds": 60.0,
+             "loudness": {"integrated_lufs": -16.0, "true_peak_dbtp": -1.5}},
+            {"file": "artist_rerecord_lead_vocals.wav", "readable": True, "duration_seconds": 60.2,
+             "loudness": {"integrated_lufs": -14.0, "true_peak_dbtp": -1.0}},
+        ])
+        self.assertEqual(report["status"], "READY_FOR_ENGINEER_A_B_REVIEW")
+        self.assertEqual(report["reference_file"], "original_reference_vocals.wav")
+        self.assertEqual(report["artist_take_file"], "artist_rerecord_lead_vocals.wav")
+        self.assertIn("60%", report["improvement_target"])
+        self.assertIsNone(report["automated_subjective_score"])
+
+    def test_lead_vocal_comparison_waits_for_artist_take(self):
+        report = build_lead_vocal_comparison([
+            {"file": "original_reference_vocals.wav", "readable": True},
+        ])
+        self.assertEqual(report["status"], "AWAITING_ARTIST_TAKE")
     def test_zip_inspection_creates_report_handoff_without_demucs(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
