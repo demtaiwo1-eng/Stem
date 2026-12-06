@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 import requests
 import torch
 
-from studio_session import build_studio_session, write_mixdown_handoff
+from studio_session import build_engineering_action_plan, build_studio_session, write_mixdown_handoff
 from stem_qc import inspect_stem, probe_audio
 from vocal_layers import resolve_vocal_pair
 
@@ -477,6 +477,11 @@ def handle_studio_engineer_job(job, source, work):
     )
     qc_dir = work / "pack" / "STEM-Studio-Session" / "Quality-Control"
     qc_dir.mkdir(parents=True, exist_ok=True)
+    action_plan = report.get("engineering_action_plan") or build_engineering_action_plan(report.get("assets", []))
+    report["engineering_action_plan"] = action_plan
+    report["timeline_alignment"] = action_plan.get("timeline_alignment")
+    plan_path = qc_dir / "engineering-action-plan.json"
+    plan_path.write_text(__import__("json").dumps(action_plan, indent=2), encoding="utf-8")
     report_path = qc_dir / "studio-session-report.json"
     report_path.write_text(__import__("json").dumps(report, indent=2), encoding="utf-8")
 
@@ -490,6 +495,7 @@ def handle_studio_engineer_job(job, source, work):
     files = []
     for path, stem, content_type in [
         (report_path, "studio_report", "application/json"),
+        (plan_path, "engineering_action_plan", "application/json"),
         (manifest_path, "session_manifest", "application/json"),
         (map_path, "fl_studio_import_map", "text/csv"),
         (guide_path, "engineer_guide", "text/plain"),
