@@ -32,3 +32,6 @@ jobs:
       - name: Test Senior Engineer track action plans
         working-directory: cloud-worker
         run: python test_engineering_plan.py
+      - name: Test Supabase TUS upload headers and offsets
+        working-directory: cloud-worker
+        run: python test_tus_upload.py
