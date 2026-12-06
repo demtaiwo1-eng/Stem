@@ -106,6 +106,39 @@ async function signedUpload(key: string, contentType: string) {
   return { path: key, token: data.token, bucket: BUCKET, contentType };
 }
 
+async function resolveSunoAudio(rawUrl: string) {
+  let supplied: URL;
+  try { supplied = new URL(rawUrl); } catch { throw new Error("Paste a complete Suno song or share link."); }
+  if (supplied.protocol !== "https:" || !["suno.com", "www.suno.com"].includes(supplied.hostname.toLowerCase()) || supplied.username || supplied.password) {
+    throw new Error("For safety, STEM accepts HTTPS links from suno.com only.");
+  }
+  let songId = "";
+  const direct = supplied.pathname.match(/^\\/song\\/([0-9a-f-]{36})\\/?$/i);
+  if (direct) songId = direct[1];
+  else if (/^\\/s\\/[A-Za-z0-9_-]+\\/?$/.test(supplied.pathname)) {
+    const page = await fetch(supplied.toString(), { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 STEM-Audio-Workbench/1.0" } });
+    if (!page.ok) throw new Error("Suno could not open that share link. Check that the song is public and try its full song URL.");
+    const resolved = new URL(page.url);
+    if (!["suno.com", "www.suno.com"].includes(resolved.hostname.toLowerCase())) throw new Error("That Suno share link redirected outside Suno and was rejected.");
+    songId = resolved.pathname.match(/^\\/song\\/([0-9a-f-]{36})\\/?$/i)?.[1] || "";
+  }
+  if (!songId) throw new Error("Use an individual Suno song link (/song/…) or a share link (/s/…). Private, removed, Hook, playlist and profile links are not supported.");
+  const media = await fetch("https://cdn1.suno.ai/" + songId + ".mp3", { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 STEM-Audio-Workbench/1.0" } });
+  if (!media.ok) throw new Error("Suno did not provide a downloadable audio file for this song. Use Suno's official Download option, then upload the file here.");
+  const mediaUrl = new URL(media.url);
+  if (mediaUrl.hostname.toLowerCase() !== "cdn1.suno.ai") throw new Error("The audio source redirected to an untrusted host and was rejected.");
+  const contentType = (media.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const declaredSize = Number(media.headers.get("content-length") || 0);
+  if (declaredSize > 50 * 1024 * 1024) throw new Error("This Suno audio is larger than STEM's 50 MB import limit.");
+  if (contentType && !contentType.startsWith("audio/") && contentType !== "application/octet-stream") throw new Error("Suno returned a webpage instead of an audio file.");
+  const audio = new Uint8Array(await media.arrayBuffer());
+  if (!audio.length || audio.length > 50 * 1024 * 1024) throw new Error("The Suno audio is empty or exceeds STEM's 50 MB import limit.");
+  const isMp3 = (audio.length >= 3 && audio[0] === 0x49 && audio[1] === 0x44 && audio[2] === 0x33) ||
+    (audio.length >= 2 && audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0);
+  if (!isMp3) throw new Error("The accessible Suno file was not a valid MP3 audio stream.");
+  return { songId, audio, size: audio.length };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const u = new URL(req.url);
@@ -268,6 +301,33 @@ Deno.serve(async (req: Request) => {
         await db.from("stem_jobs").delete().eq("id",id).eq("owner_id",a.userId).eq("input_key","");
         throw error;
       }
+    }
+    if (p === "/api/jobs/import-suno" && req.method === "POST") {
+      const a = await auth(req); if (!a) return fail("Sign in to your STEM account before importing a Suno song.", 401);
+      if (req.headers.get("origin") !== ORIGIN) return fail("Suno imports must come from the official STEM website.",403);
+      const b = await readJson(req);
+      if (b.confirmRights !== true) return fail("Confirm that you own this song or have permission to download and process it.",403);
+      const imported = await resolveSunoAudio(String(b.url || ""));
+      const id = crypto.randomUUID();
+      const name = "Suno-" + imported.songId + ".mp3";
+      const key = "uploads/" + id + "/original.mp3";
+      const { error: uploadError } = await db.storage.from(BUCKET).upload(key, imported.audio, { contentType: "audio/mpeg", upsert: false });
+      if (uploadError) throw uploadError;
+      const { error: jobError } = await db.from("stem_jobs").insert({
+        id, owner_id: a.userId, original_name: name, status: "queued", progress: 3,
+        message: "Suno audio imported privately. Waiting for a free Demucs CPU worker…",
+        input_key: key, model: "htdemucs_6s", output_format: b.outputFormat === "mp3" ? "mp3" : "wav",
+        input_size_bytes: imported.size, input_content_type: "audio/mpeg", source_type: "audio", processor: "cloud-demucs"
+      });
+      if (jobError) {
+        await db.storage.from(BUCKET).remove([key]);
+        throw jobError;
+      }
+      const workerDispatch = await triggerImmediateWorker();
+      const queueMessage = workerDispatch.triggered
+        ? "Suno audio imported and saved privately. The free CPU separation worker has been started."
+        : "Suno audio imported and saved privately. The queued job will be picked up by the scheduled free CPU worker.";
+      return json({ id, status: "queued", statusUrl: "/api/jobs/" + id, processor: "cloud-demucs", workerDispatch, message: queueMessage }, 202);
     }
     if (p === "/api/jobs" && req.method === "GET") {
       const a = await auth(req); if (!a) return fail("Sign in to view your private separation library.", 401);
