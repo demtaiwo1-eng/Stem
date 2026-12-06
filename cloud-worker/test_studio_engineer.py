@@ -96,6 +96,12 @@ class SeniorEngineerZipTests(unittest.TestCase):
             self.assertEqual(payload["studioReport"]["production_type"], "music")
             self.assertEqual(payload["studioReport"]["engineering_action_plan"]["production_type"], "music")
             self.assertTrue((work / "pack" / "STEM-Studio-Session" / "DAW-Handoff" / "FL-Studio-Import-Map.csv").exists())
+            manifest = __import__("json").loads((work / "pack" / "STEM-Studio-Session" / "DAW-Handoff" / "session-manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["fl_studio"]["target_version"], "21")
+            self.assertFalse(manifest["fl_studio"]["native_flp_generated"])
+            guide = (work / "pack" / "STEM-Studio-Session" / "DAW-Handoff" / "FL-Studio-Project-Preparation.txt").read_text(encoding="utf-8")
+            self.assertIn("FL Studio 21", guide)
+            self.assertIn("bar 1", guide)
             self.assertTrue((work / "pack" / "STEM-Studio-Session" / "Quality-Control" / "engineering-action-plan.json").exists())
             self.assertIn("engineering_action_plan", payload["studioReport"])
 
