@@ -754,8 +754,8 @@ def main():
             try:
                 response = claim_next_job()
                 if response is None:
-                    log.warning("STEM API unavailable after retries; leaving queued jobs for the next scheduled run.")
-                    break
+                    log.error("STEM API unavailable after all claim retries; failing this runner so the outage is visible in GitHub Actions.")
+                    raise SystemExit("STEM API claim failed after all retries; queued jobs were left untouched.")
                 if response.status_code == 204:
                     log.info("No queued STEM jobs. Exiting successfully.")
                     break
