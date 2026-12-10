@@ -74,8 +74,9 @@ jobs:
           with tempfile.TemporaryDirectory() as folder:
               source = Path(folder) / "source.wav"
               stem = Path(folder) / "stem-with-silent-gap.wav"
-              with wave.open(str(source), "wb") as src, wave.open(str(stem), "wb") as out:
-                  for stream in (src, out):
+              residual = Path(folder) / "sparse-reverb-residual.wav"
+              with wave.open(str(source), "wb") as src, wave.open(str(stem), "wb") as out, wave.open(str(residual), "wb") as residual_out:
+                  for stream in (src, out, residual_out):
                       stream.setnchannels(2)
                       stream.setsampwidth(2)
                       stream.setframerate(rate)
@@ -85,11 +86,21 @@ jobs:
                       src.writeframesraw(struct.pack("<hh", sample, sample))
                       separated = 0 if 1.5 <= seconds < 3.5 else sample
                       out.writeframesraw(struct.pack("<hh", separated, separated))
+                      residual_sample = sample if seconds < 0.5 or seconds >= 3.5 else 0
+                      residual_out.writeframesraw(struct.pack("<hh", residual_sample, residual_sample))
               report = inspect_stem(source, stem, "guitar", "synthetic-qc-test")
               assert report["status"] == "REVIEW", report
               assert report["possible_dropout_regions"], report
               assert any("Possible missing or silent sections" in flag["issue"] for flag in report["flags"]), report
               print("PASS: QC detected the synthetic 2-second silent gap:", report["possible_dropout_regions"])
+              residual_report = inspect_stem(
+                  source, residual, "vocals_reverb", "synthetic-reverb-residual",
+                  check_source_activity=False,
+              )
+              assert residual_report["status"] == "PASS", residual_report
+              assert residual_report["source_activity_dropout_check"] == "NOT_APPLICABLE_RESIDUAL", residual_report
+              assert not residual_report["possible_dropout_regions"], residual_report
+              print("PASS: Sparse reverb residual is not falsely flagged for expected quiet windows.")
           PY
 
       - name: Install Demucs worker
