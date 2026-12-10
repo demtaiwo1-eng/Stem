@@ -291,18 +291,31 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
     safe_name = safe_track_name(track.name)
     for stem, source in sources.items():
         destination = track_dir / f"{safe_name}_{stem}.wav"
-        # Keep each layer sample-aligned to the source track. Use the highest
-        # common stereo PCM rate that stays below Supabase's 50 MiB object cap.
+        # Keep each layer sample-aligned to the source track. Prefer 48 kHz
+        # 24-bit PCM like the six primary stems; fall back only when the private
+        # 50 MiB object cap requires it for longer recordings.
+        encodings = [
+            (48000, "pcm_s24le"),
+            (48000, "pcm_s16le"),
+            (44100, "pcm_s16le"),
+            (32000, "pcm_s16le"),
+            (24000, "pcm_s16le"),
+            (22050, "pcm_s16le"),
+            (16000, "pcm_s16le"),
+            (12000, "pcm_s16le"),
+            (8000, "pcm_s16le"),
+        ]
         selected_rate = None
-        for sample_rate in (48000, 44100, 32000, 24000, 22050, 16000, 12000, 8000):
+        selected_codec = None
+        for sample_rate, codec in encodings:
             subprocess.run([
                 "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(source),
                 "-map", "0:a:0", "-af", f"aresample={sample_rate}:async=1:first_pts=0,apad",
                 "-t", f"{source_duration:.6f}", "-ac", "2", "-ar", str(sample_rate),
-                "-c:a", "pcm_s16le", str(destination)
+                "-c:a", codec, str(destination)
             ], check=True, timeout=3600)
             if destination.is_file() and 44 < destination.stat().st_size <= 47 * 1024 * 1024:
-                selected_rate = sample_rate
+                selected_rate, selected_codec = sample_rate, codec
                 break
         if selected_rate is None:
             raise RuntimeError(f"Could not export {stem} within the private 50 MiB storage limit.")
@@ -310,6 +323,8 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
             vocal_path, destination, stem, track.name,
             check_source_activity=(stem != "vocals_reverb"),
         )
+        report["export_codec"] = selected_codec
+        report["export_size_bytes"] = destination.stat().st_size
         report["role"] = {
             "lead_vocals": "lead",
             "backing_vocals": "backing",
