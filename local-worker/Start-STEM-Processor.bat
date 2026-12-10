@@ -38,7 +38,7 @@ if errorlevel 1 (
 )
 echo.
 echo Opening STEM in your browser...
-start "" "https://demtaiwo1-eng.github.io/stem.github.io/"
+start "" "https://demtaiwo1-eng.github.io/"
 echo.
 echo STEM local processor is starting at http://127.0.0.1:8765
 echo Keep this window open while separating audio in STEM.
