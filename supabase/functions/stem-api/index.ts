@@ -557,7 +557,10 @@ Deno.serve(async (req: Request) => {
           const fileName=safe(String(item.fileName||fallback+".wav"))||("stem-"+(index+1)+".wav");
           entries[fileName]=new Uint8Array(await audio.arrayBuffer());
         }
-        archive=new Blob([zipSync(entries,{level:6})],{type:"application/zip"});
+        const zipBytes = zipSync(entries,{level:6});
+        const zipBuffer = new ArrayBuffer(zipBytes.byteLength);
+        new Uint8Array(zipBuffer).set(zipBytes);
+        archive = new Blob([zipBuffer],{type:"application/zip"});
       }
       const base=safe(String(data.original_name||"audio")).replace(/\.[^.]+$/,"");
       const fileName="STEM-"+base+"-stems.zip";
