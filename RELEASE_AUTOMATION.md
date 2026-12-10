@@ -1,36 +1,36 @@
 # STEM release automation
 
-The release gate is implemented in `scripts/release-gate.mjs` and is exposed as `npm run release:gate`. GitHub Actions runs it from **Actions → STEM full release and live verification → Run workflow**.
+## Current production release path
 
-## What it does
+The production system is split across two repositories but has one runtime contract:
 
-1. Checks Node.js 20+ and runs the backend syntax/dependency checks.
-2. Runs the hosting provider's deployment command.
-3. Updates `api-config.js` in `demtaiwo1-eng/stem.github.io` with the HTTPS API base URL and commits the change.
-4. Waits for GitHub Pages to publish that configuration.
-5. Checks the live API health and advertised capabilities.
-6. Creates a small synthetic audio test file and ZIP, then submits real FAL jobs for WAV, MP3 and ZIP.
-7. Waits for each job to finish, checks that all six stems exist, downloads every stem, and validates the result ZIP.
+- Frontend and GitHub Pages: `demtaiwo1-eng/demtaiwo1-eng.github.io`
+- Supabase API and CPU worker: `demtaiwo1-eng/Stem`
+- Supabase project: `eixzrtqqosbyyxxbpvjp`
+- Edge Function: `stem-api`
+- Private Storage bucket: `stem-audio-private`
+- Public app: `https://demtaiwo1-eng.github.io/`
 
-The workflow defaults the paid end-to-end test input to **false**. The workflow deliberately stops before deployment unless the operator explicitly selects `run_paid_e2e=true`, because real FAL inference may incur usage charges.
+The active production release gate is `.github/workflows/release-gate.yml`. It runs `npm run check` and then `npm run release:gate`, which executes `scripts/production-smoke.mjs`. The smoke test verifies the live homepage, Separation page, Engineering Room, Supabase API health, database, private object storage and GitHub Actions CPU processor identity.
 
-## GitHub Actions configuration
+## Release responsibilities
 
-Set these repository **Actions secrets** in `demtaiwo1-eng/Stem`:
+1. Frontend changes are validated by the frontend JavaScript/contract checks and published by its `pages.yml` workflow.
+2. Supabase Edge Function and worker changes are validated by backend CI and the worker's self-tests.
+3. Backend production changes must pass the backend live smoke gate against the canonical Pages domain and the active Supabase project.
+4. Real audio processing is complete only when a job record is `completed`, its manifest lists the expected files, each file downloads successfully as a valid audio file, and alignment/QC checks pass.
+5. A cloud-save release is complete only after the dedicated Selenium save/reopen workflow passes with the dedicated test account.
 
-- `STEM_DEPLOY_COMMAND` — the hosting-provider CLI command that builds/deploys this backend. The command runs in the release runner with the runtime environment below.
-- `STEM_DATABASE_URL` — the Neon PostgreSQL connection string for the STEM database.
-- `STEM_AWS_ACCESS_KEY_ID` and `STEM_AWS_SECRET_ACCESS_KEY` — credentials for the private Neon object-storage bucket.
-- `STEM_FAL_API_KEY` — server-side FAL key.
-- `STEM_FRONTEND_GITHUB_TOKEN` — GitHub token with Contents: Read and write on `demtaiwo1-eng/stem.github.io`.
+## Secrets and public configuration
 
-Set these repository **Actions variables**:
+Keep service-role credentials in Supabase Edge Function secrets. Keep only the public publishable key and public project/API URLs in frontend `api-config.js`. The worker authenticates with GitHub OIDC (`id-token: write`) and must not receive the service-role key.
 
-- `STEM_API_BASE` — the deployed backend's public HTTPS origin, without a trailing slash.
-- `STEM_AWS_ENDPOINT_URL_S3` — the Neon object-storage endpoint.
+The following frontend repository Actions secrets are required only for the optional Selenium cloud roundtrip:
+- `STEM_TEST_USERNAME`
+- `STEM_TEST_PASSWORD`
 
-The deployment command must configure the deployed service with the same database, storage and FAL environment values. It must also keep those values in the backend's secret/environment store; never put them in frontend files.
+Do not configure a paid Render, Neon or FAL deployment in the active release path. Older scripts and environment examples may be retained for historical compatibility, but they are not production authority.
 
-## Pass criteria
+## Fail-closed release criteria
 
-A release is successful only when the workflow ends with `RELEASE PASS`. Passing syntax checks alone is not a production pass. The live test confirms actual processing and downloads, but it does not replace separate load testing with a production-sized workload.
+Do not merge or declare production complete when any required syntax, browser, API, worker, upload, processing, download, persistence or restore check fails. A green deployment job proves publication only; it does not prove that a user's phone/network can reach the site or that a new customer audio job completed.
