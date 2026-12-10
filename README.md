@@ -1,16 +1,17 @@
 # STEM Audio Workbench
 
-STEM is a browser-based audio source-separation workbench. The public interface is hosted at https://demtaiwo1-eng.github.io/stem.github.io/. This repository contains the Node.js API, durable job history, and private Neon storage integration.
+STEM is a browser-based audio source-separation and Engineering Room workbench. The production interface is hosted at https://demtaiwo1-eng.github.io/. The active API, account data, project metadata and private audio storage are on Supabase project `eixzrtqqosbyyxxbpvjp`. Audio separation runs on the open-source Demucs CPU worker in GitHub Actions.
 
-## Free hybrid processing architecture
+## Production architecture
 
-- Local-first processing: an open-source Demucs worker runs on the user's Windows computer. Source audio is sent directly from the browser to 127.0.0.1; it is not uploaded to STEM cloud storage before separation.
-- Optional free cloud fallback: the frontend can connect to a compatible worker URL. The cloud-worker folder provides a Hugging Face ZeroGPU Space template. Free GPU usage is quota-limited and may be unavailable or sleep when idle.
-- Node.js API on Render: creates job-history records and stores completed result archives and individual stems.
-- Neon Postgres: keeps job state and result manifests. Existing job rows and historical result records are retained.
-- Neon Object Storage: keeps completed results private and provides short-lived signed preview/download links.
+- GitHub Pages serves the landing page, audio separation workspace and Engineering Room.
+- Supabase Edge Function `stem-api` handles login, project access, signed uploads, job state, private downloads and worker authentication.
+- Supabase Postgres stores STEM accounts, sessions, jobs, projects, assets and worker heartbeats.
+- Supabase Storage bucket `stem-audio-private` remains private; the API issues short-lived signed upload/download access.
+- GitHub Actions runs the free CPU Demucs worker. It authenticates to the API using GitHub OIDC; no long-lived worker service-role key is placed in the runner.
+- A five-minute scheduled worker poll recovers queued jobs if immediate GitHub dispatch is unavailable. A successful run only proves the worker ran; a job is complete only when its database record and result manifest say `completed`.
 
-No FAL SDK, endpoint, API key, or queue is used by the new processing path. Legacy FAL columns in the existing database are intentionally left untouched so old job records are not destructively migrated.
+The live processing path does not depend on Render, Neon or FAL. Legacy Node/Neon files are retained for historical compatibility and are not the production API path.
 
 ## Run the free local processor on Windows
 
@@ -27,41 +28,45 @@ The worker defaults to CPU mode for compatibility. CPU processing can take a lon
 
 The cloud-worker directory contains the files for a Hugging Face Spaces Gradio ZeroGPU template. Create a new public ZeroGPU Space, copy cloud-worker/app.py, cloud-worker/requirements.txt and cloud-worker/README.md into the Space root, then set window.STEM_CLOUD_WORKER_URL in the frontend api-config.js to the Space's https://<space-name>.hf.space URL. The local worker is always tried first. ZeroGPU has free usage quotas, eligibility requirements and availability limits; it is not unlimited cloud compute.
 
-## STEM Neon resources
+## Supabase production resources
 
-- Project ID: gentle-pond-85461704
-- Branch ID: br-calm-term-bd9di0xb
-- Database: stem
-- Private bucket: stem-audio-private
-- Region: us-east-2
+- Project ID: `eixzrtqqosbyyxxbpvjp`
+- Edge Function: `stem-api` (active)
+- Private Storage bucket: `stem-audio-private`
+- Worker repository: `demtaiwo1-eng/Stem`
+- Frontend repository: `demtaiwo1-eng/demtaiwo1-eng.github.io`
 
-## Server configuration
+## Server and worker configuration
 
-Configure backend values only in Render's encrypted environment settings.
+Keep secrets in Supabase Edge Function secrets or GitHub Actions repository secrets; never commit them to either repository.
 
-| Variable | Purpose |
-| --- | --- |
-| DATABASE_URL | Neon Postgres connection string |
-| AWS_ACCESS_KEY_ID | Neon Storage access key |
-| AWS_SECRET_ACCESS_KEY | Neon Storage secret |
-| AWS_ENDPOINT_URL_S3 | STEM branch S3 endpoint |
-| AWS_REGION | us-east-2 |
-| STEM_BUCKET | stem-audio-private |
-| STEM_MODEL | htdemucs_6s |
-| ALLOWED_ORIGIN | Allowed browser origins |
+| Location | Variable | Purpose |
+| --- | --- | --- |
+| Supabase Edge Function | `SUPABASE_URL` | Project API URL |
+| Supabase Edge Function | `SUPABASE_SERVICE_ROLE_KEY` | Server-side database/storage access |
+| Supabase Edge Function | `GITHUB_WORKFLOW_TOKEN` | Dispatch the free CPU worker workflow |
+| GitHub Actions | OIDC `id-token: write` | Short-lived worker identity; no static service-role key |
+| GitHub Actions | `STEM_API_BASE` | Supabase `stem-api` endpoint |
+| GitHub Actions | `STEM_SUPABASE_URL` | Supabase project URL |
+| GitHub Actions | `STEM_SUPABASE_ANON_KEY` | Public publishable key for storage upload headers |
 
-Never commit credentials, signed URLs or API keys. The Neon bucket must remain private.
+Never commit credentials, signed URLs or service-role keys. The storage bucket must remain private.
 
-## API
+## Active Supabase API
 
-- GET /health — database and private storage readiness.
-- GET /api/capabilities — free processing providers, model, stems and limits.
-- POST /api/jobs/local — creates a durable job record without uploading source audio.
-- POST /api/jobs/:id/local-result — stores the completed ZIP and individual stems.
-- GET /api/jobs/:id — durable status and progress.
-- GET /api/jobs/:id/results — result manifest with fresh signed stem URLs.
-- GET /api/jobs/:id/download — streams the private ZIP archive.
-- POST /api/jobs — backwards-compatible source upload endpoint; it does not invoke a paid processor.
+All routes below are served by `https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api`.
+
+- `GET /health` — database, private storage and worker readiness.
+- `POST /api/auth/login` and `POST /api/auth/logout` — STEM account sessions.
+- `POST /api/jobs/upload-url` — creates a private resumable upload reservation.
+- `POST /api/jobs` — verifies the uploaded object and queues separation.
+- `GET /api/jobs` and `GET /api/jobs/:id` — private job history and status.
+- `GET /api/jobs/:id/results`, `/stems/:index` and `/download` — private results and authenticated downloads.
+- `POST /api/jobs/:id/abort` — cancels an unfinished upload reservation.
+- `/api/studio/projects/*` — private Engineering Room project save/restore and asset uploads.
+- `/api/worker/*` — OIDC-protected GitHub Actions worker routes.
+
+Incomplete upload reservations are now expired after six hours by the worker without deleting their job history.
 
 ## Output and limitations
 
