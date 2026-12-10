@@ -58,7 +58,7 @@ def _rms(values):
     return math.sqrt(sum(value * value for value in values) / len(values))
 
 
-def inspect_stem(source_path, stem_path, stem_name, track_name):
+def inspect_stem(source_path, stem_path, stem_name, track_name, check_source_activity=True):
     source_info = probe_audio(source_path)
     stem_info = probe_audio(stem_path)
     source = _decode_stereo(source_path)
@@ -87,32 +87,36 @@ def inspect_stem(source_path, stem_path, stem_name, track_name):
     gaps = []
     active_windows = 0
     gap_start = None
-    for start in range(0, common_frames, window_frames):
-        end = min(common_frames, start + window_frames)
-        src_mono = []
-        stem_mono = []
-        for frame in range(start, end):
-            offset = frame * 2
-            src_mono.extend((source[offset], source[offset + 1]))
-            stem_mono.extend((stem[offset], stem[offset + 1]))
-        source_db = _db(_rms(src_mono))
-        stem_db = _db(_rms(stem_mono))
-        source_active = source_db >= SOURCE_ACTIVE_DBFS
-        stem_quiet = stem_db <= STEM_QUIET_DBFS
-        if source_active:
-            active_windows += 1
-        possible_gap = source_active and stem_quiet
-        if possible_gap and gap_start is None:
-            gap_start = start / ANALYSIS_RATE
-        if not possible_gap and gap_start is not None:
-            gap_end = start / ANALYSIS_RATE
+    # Source-activity dropout checks are appropriate for full stems and dry/lead
+    # estimates. They are not appropriate for a reverb residual: that layer is
+    # expected to be sparse and quiet while the source vocal remains active.
+    if check_source_activity:
+        for start in range(0, common_frames, window_frames):
+            end = min(common_frames, start + window_frames)
+            src_mono = []
+            stem_mono = []
+            for frame in range(start, end):
+                offset = frame * 2
+                src_mono.extend((source[offset], source[offset + 1]))
+                stem_mono.extend((stem[offset], stem[offset + 1]))
+            source_db = _db(_rms(src_mono))
+            stem_db = _db(_rms(stem_mono))
+            source_active = source_db >= SOURCE_ACTIVE_DBFS
+            stem_quiet = stem_db <= STEM_QUIET_DBFS
+            if source_active:
+                active_windows += 1
+            possible_gap = source_active and stem_quiet
+            if possible_gap and gap_start is None:
+                gap_start = start / ANALYSIS_RATE
+            if not possible_gap and gap_start is not None:
+                gap_end = start / ANALYSIS_RATE
+                if gap_end - gap_start >= 0.75:
+                    gaps.append({"start_seconds": round(gap_start, 2), "end_seconds": round(gap_end, 2)})
+                gap_start = None
+        if gap_start is not None:
+            gap_end = common_frames / ANALYSIS_RATE
             if gap_end - gap_start >= 0.75:
                 gaps.append({"start_seconds": round(gap_start, 2), "end_seconds": round(gap_end, 2)})
-            gap_start = None
-    if gap_start is not None:
-        gap_end = common_frames / ANALYSIS_RATE
-        if gap_end - gap_start >= 0.75:
-            gaps.append({"start_seconds": round(gap_start, 2), "end_seconds": round(gap_end, 2)})
 
     duration_delta = abs(source_duration - stem_duration)
     near_silence_percent = round(100.0 * near_silent / max(1, total), 2)
@@ -130,6 +134,7 @@ def inspect_stem(source_path, stem_path, stem_name, track_name):
         "near_silence_percent": near_silence_percent,
         "clipping_sample_percent": clipping_percent,
         "source_active_windows": active_windows,
+        "source_activity_dropout_check": "APPLIED" if check_source_activity else "NOT_APPLICABLE_RESIDUAL",
         "possible_dropout_regions": gaps,
         "status": "PASS",
         "flags": [],
