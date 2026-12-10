@@ -97,18 +97,22 @@ class VocalPairMappingTests(unittest.TestCase):
             track_dir.mkdir(parents=True)
             vocal_source = track_dir / "source_song_vocals.wav"
             vocal_source.write_bytes(b"source-audio" * 20)
+            qc_modes = {}
+            def fake_inspect(source, target, stem, track, check_source_activity=True):
+                qc_modes[stem] = check_source_activity
+                return {"track": track, "stem": stem, "status": "PASS"}
             with patch.dict(sys.modules, {
                 "audio_separator": fake_package,
                 "audio_separator.separator": fake_module,
             }), patch.object(app.subprocess, "run", side_effect=fake_ffmpeg), patch.object(
-                app, "inspect_stem", side_effect=lambda source, target, stem, track: {
-                    "track": track, "stem": stem, "status": "PASS"
-                }
+                app, "inspect_stem", side_effect=fake_inspect
             ), patch.object(app, "verify_vocal_model", return_value=None):
                 reports = app.process_vocal_layers(
                     vocal_source, Path("source_song.wav"), track_dir, 12.0, "wav"
                 )
 
+            self.assertFalse(qc_modes["vocals_reverb"])
+            self.assertTrue(all(qc_modes[name] for name in ("vocals_dry", "lead_vocals", "backing_vocals")))
             expected = {
                 "source_song_vocals_dry.wav",
                 "source_song_vocals_reverb.wav",
