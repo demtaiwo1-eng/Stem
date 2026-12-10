@@ -1,130 +1,18 @@
-name: Automatically process new repository audio
+name: Retired legacy repository-audio submission
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "public/audio/originals/**"
   workflow_dispatch:
-    inputs:
-      source_path:
-        description: "Optional audio path inside public/audio/originals (leave blank to process latest committed audio)"
-        required: false
-        type: string
-      output_format:
-        description: "Preferred downloadable stem format"
-        required: true
-        default: "mp3"
-        type: choice
-        options:
-          - mp3
-          - wav
 
 permissions:
   contents: read
-  actions: write
-
-concurrency:
-  group: stem-auto-submit
-  cancel-in-progress: false
 
 jobs:
-  submit-new-audio:
+  retired:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     steps:
-      - name: Check out audio library
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Identify audio files to process
-        id: files
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
-          REQUESTED_PATH: ${{ inputs.source_path }}
-        shell: bash
+      - name: Explain the supported upload path
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/stem-audio-list"
-          list="$RUNNER_TEMP/stem-audio-list/files.txt"
-          : > "$list"
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$REQUESTED_PATH" ]]; then
-            printf '%s\n' "$REQUESTED_PATH" > "$list"
-          elif [[ "$EVENT_NAME" == "push" && "$BEFORE_SHA" =~ ^0+$ ]]; then
-            git ls-tree -r --name-only "$AFTER_SHA" -- public/audio/originals/ > "$list"
-          elif [[ "$EVENT_NAME" == "push" ]]; then
-            git diff --diff-filter=ACMR --name-only "$BEFORE_SHA" "$AFTER_SHA" -- public/audio/originals/ > "$list"
-            if grep -qx "public/audio/originals/.stem-auto-process-all" "$list"; then
-              git ls-tree -r --name-only "$AFTER_SHA" -- public/audio/originals/ > "$list"
-            fi
-          else
-            git ls-tree -r --name-only HEAD -- public/audio/originals/ > "$list"
-          fi
-          python - <<'PY' "$list"
-          import pathlib, sys
-          allowed = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
-          path = pathlib.Path(sys.argv[1])
-          files = [line.strip() for line in path.read_text().splitlines()
-                   if pathlib.PurePosixPath(line.strip()).suffix.lower() in allowed]
-          if not files:
-              raise SystemExit("No new or selected audio files were found in public/audio/originals.")
-          path.write_text("\n".join(files) + "\n")
-          print("Audio files queued for submission:")
-          print("\n".join(files))
-          PY
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-
-      - name: Submit every new audio file to STEM
-        env:
-          FILE_LIST: ${{ steps.files.outputs.list }}
-          OUTPUT_FORMAT: ${{ inputs.output_format || 'mp3' }}
-          STEM_API_BASE: https://stem-api-o0ij.onrender.com
-        shell: bash
-        run: |
-          set -euo pipefail
-          while IFS= read -r file; do
-            [[ -n "$file" ]] || continue
-            case "$file" in
-              public/audio/originals/*) ;;
-              *) echo "::error::Refusing path outside public/audio/originals: $file"; exit 1 ;;
-            esac
-            [[ -f "$file" ]] || { echo "::error::File not found: $file"; exit 1; }
-            size=$(stat -c%s "$file")
-            if [[ "$size" -le 0 || "$size" -gt $((250 * 1024 * 1024)) ]]; then
-              echo "::error::$file is empty or exceeds the STEM 250 MiB upload limit."
-              exit 1
-            fi
-            echo "Submitting $file ($size bytes)"
-            response=$(curl --fail-with-body --silent --show-error \
-              --connect-timeout 30 --max-time 7200 \
-              -F "audio=@$file;filename=${file##*/}" \
-              -F "outputFormat=$OUTPUT_FORMAT" \
-              "$STEM_API_BASE/api/jobs")
-            echo "$response"
-            python - <<'PY' "$response" "$file"
-          import json, sys
-          result = json.loads(sys.argv[1])
-          if not result.get("id"):
-              raise SystemExit(f"STEM did not accept {sys.argv[2]}")
-          print(f"Accepted {sys.argv[2]} as job {result['id']}")
-          print(result.get("message", ""))
-          PY
-          done < "$FILE_LIST"
-
-      - name: Wake the free Demucs processing worker
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run stem-free-cpu-worker.yml --repo "$GITHUB_REPOSITORY" --ref main
-          echo "Worker dispatched. Any additional queued jobs are also picked up by its five-minute schedule."
-
-      - name: Publish job tracking links
-        if: always()
-        run: |
-          echo "STEM job status endpoint: https://stem-api-o0ij.onrender.com/api/jobs/"
-          echo "Worker runs: https://github.com/$GITHUB_REPOSITORY/actions/workflows/stem-free-cpu-worker.yml"
+          echo "::error::This legacy workflow submitted multipart uploads to the retired Render API and is no longer a supported STEM processing path."
+          echo "Use https://demtaiwo1-eng.github.io/separation.html to upload audio securely to the canonical Supabase API."
+          echo "The Supabase queue is processed by the STEM Free CPU Audio Worker in this repository."
+          exit 1
