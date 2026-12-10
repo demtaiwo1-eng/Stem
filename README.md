@@ -24,9 +24,9 @@ The live processing path does not depend on Render, Neon or FAL. Legacy Node/Neo
 
 The worker defaults to CPU mode for compatibility. CPU processing can take a long time, especially for long recordings. A compatible NVIDIA GPU can be enabled by setting STEM_DEVICE=cuda after installing the matching PyTorch build. No per-track FAL/API charge is incurred.
 
-## Optional free cloud fallback
+## Free cloud worker
 
-The cloud-worker directory contains the files for a Hugging Face Spaces Gradio ZeroGPU template. Create a new public ZeroGPU Space, copy cloud-worker/app.py, cloud-worker/requirements.txt and cloud-worker/README.md into the Space root, then set window.STEM_CLOUD_WORKER_URL in the frontend api-config.js to the Space's https://<space-name>.hf.space URL. The local worker is always tried first. ZeroGPU has free usage quotas, eligibility requirements and availability limits; it is not unlimited cloud compute.
+The production cloud worker is the GitHub Actions CPU workflow `.github/workflows/stem-free-cpu-worker.yml`. It polls the private Supabase queue on a five-minute schedule and can also be dispatched immediately after a completed upload. It runs open-source Demucs on GitHub-hosted CPU runners; availability and processing time depend on GitHub Actions runner capacity and job limits. The Hugging Face ZeroGPU files are an optional template only and are not connected to the production frontend.
 
 ## Supabase production resources
 
@@ -72,7 +72,7 @@ Incomplete upload reservations are now expired after six hours by the worker wit
 
 Demucs produces estimates, not original multitrack recordings. Bleed and artifacts are possible. The six broad outputs are vocals, drums, bass, guitar, piano and other. The model does not guarantee separate lead/backing singers, ad-libs, individual drum pieces, every synth/string/brass part, or separate reverb and delay returns.
 
-Before public launch, add user authentication, per-user job authorization, upload quotas, retention and cleanup policies, rate limiting, and abuse protection. CORS is not authentication. Keep the Neon bucket private and all secrets on the server.
+STEM account login and per-user project/job authorization are implemented in the active Edge Function. Uploads use short-lived scoped storage identities and the bucket remains private. Further production hardening should include explicit per-account quotas, scheduled retention/cleanup for old completed files, and request rate limiting. CORS is not authentication; never expose the service-role key.
 
 
 
