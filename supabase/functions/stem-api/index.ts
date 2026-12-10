@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5";
+import { zipSync } from "npm:fflate@0.8.2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -359,6 +360,39 @@ Deno.serve(async (req: Request) => {
     if (p.startsWith("/api/worker/")) {
       if (!(await worker(req))) return fail("GitHub Actions worker identity could not be verified.",401);
       if (p === "/api/worker/jobs/next" && req.method === "GET") {
+        // Expire abandoned upload reservations without deleting job history.
+        // The browser leaves input_key empty until the private upload is verified.
+        // Six hours avoids interrupting unusually slow but active uploads.
+        const uploadExpiry = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+        const { data: abandonedUploads, error: abandonedError } = await db
+          .from("stem_jobs")
+          .select("id,upload_auth_user_id")
+          .eq("status", "queued")
+          .eq("input_key", "")
+          .lt("created_at", uploadExpiry)
+          .limit(20);
+        if (abandonedError) throw abandonedError;
+        for (const pending of abandonedUploads || []) {
+          const folder = "uploads/" + pending.id;
+          const { data: partialObjects, error: listError } = await db.storage.from(BUCKET).list(folder);
+          if (listError) throw listError;
+          const partialKeys = (partialObjects || []).map((item: any) => folder + "/" + item.name);
+          if (partialKeys.length) {
+            const { error: removeError } = await db.storage.from(BUCKET).remove(partialKeys);
+            if (removeError) throw removeError;
+          }
+          const { error: expireError } = await db.from("stem_jobs").update({
+            status: "failed",
+            progress: 100,
+            message: "Upload expired before completion. Your audio was not queued; please upload it again.",
+            error: "Upload reservation expired after six hours without a completed private-storage object.",
+            upload_auth_user_id: null,
+            updated_at: new Date().toISOString()
+          }).eq("id", pending.id).eq("status", "queued").eq("input_key", "");
+          if (expireError) throw expireError;
+          await deleteStorageIdentity(pending.upload_auth_user_id);
+          console.log("STEM_UPLOAD_EXPIRED", pending.id);
+        }
         await db.from("stem_worker_heartbeats").upsert({worker_id:"github-actions-cpu",last_seen_at:new Date().toISOString()});
         const { data: jobs, error } = await db.from("stem_jobs").select("*").eq("status","queued").in("processor",["cloud-demucs","studio-engineer"]).neq("input_key","").order("created_at").limit(1);
         if (error) throw error;
@@ -500,13 +534,31 @@ Deno.serve(async (req: Request) => {
     const completeDownload=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/download$/i);
     if(completeDownload&&req.method==="GET"){
       const a=await auth(req);if(!a)return fail("Sign in to download your complete stem pack.",401);
-      const {data,error}=await db.from("stem_jobs").select("status,result_key,original_name").eq("id",completeDownload[1]).eq("owner_id",a.userId).maybeSingle();
+      const {data,error}=await db.from("stem_jobs").select("status,result_key,result_manifest,original_name").eq("id",completeDownload[1]).eq("owner_id",a.userId).maybeSingle();
       if(error)throw error;if(!data||data.status!=="completed")return fail("The complete stem pack is not ready for this account.",404);
-      if(!data.result_key)return fail("No stored ZIP is available for this job; build the pack from its individual stems.",404);
-      const key=String(data.result_key);
-      if(!key.startsWith("results/"+completeDownload[1]+"/"))return fail("The stored stem pack was not found.",404);
-      const {data:archive,error:archiveError}=await db.storage.from(BUCKET).download(key);
-      if(archiveError||!archive)return fail("The stored stem pack could not be downloaded.",404);
+      let archive: Blob;
+      if(data.result_key){
+        const key=String(data.result_key);
+        if(!key.startsWith("results/"+completeDownload[1]+"/"))return fail("The stored stem pack was not found.",404);
+        const {data:stored,error:archiveError}=await db.storage.from(BUCKET).download(key);
+        if(archiveError||!stored)return fail("The stored stem pack could not be downloaded.",404);
+        archive=stored;
+      }else{
+        const files=Array.isArray(data.result_manifest?.files)?data.result_manifest.files:[];
+        if(!files.length)return fail("No completed stem files are available to build this pack.",404);
+        const entries:Record<string,Uint8Array>={};
+        for(let index=0;index<files.length;index++){
+          const item=files[index];
+          const key=String(item.objectKey||"");
+          if(!key.startsWith("results/"+completeDownload[1]+"/"))return fail("A stem file failed its private-storage validation.",409);
+          const {data:audio,error:audioError}=await db.storage.from(BUCKET).download(key);
+          if(audioError||!audio)return fail("A stem file could not be read from private storage.",404);
+          const fallback=String(item.stem||"stem-"+(index+1));
+          const fileName=safe(String(item.fileName||fallback+".wav"))||("stem-"+(index+1)+".wav");
+          entries[fileName]=new Uint8Array(await audio.arrayBuffer());
+        }
+        archive=new Blob([zipSync(entries,{level:6})],{type:"application/zip"});
+      }
       const base=safe(String(data.original_name||"audio")).replace(/\.[^.]+$/,"");
       const fileName="STEM-"+base+"-stems.zip";
       return new Response(archive,{status:200,headers:{...cors,"Content-Type":"application/zip","Content-Disposition":'attachment; filename="'+fileName+'"',"Content-Length":String(archive.size),"Cache-Control":"private, no-store"}});
