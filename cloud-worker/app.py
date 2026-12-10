@@ -306,7 +306,10 @@ def process_vocal_layers(vocal_path, track, track_dir, source_duration, output_f
                 break
         if selected_rate is None:
             raise RuntimeError(f"Could not export {stem} within the private 50 MiB storage limit.")
-        report = inspect_stem(vocal_path, destination, stem, track.name)
+        report = inspect_stem(
+            vocal_path, destination, stem, track.name,
+            check_source_activity=(stem != "vocals_reverb"),
+        )
         report["role"] = {
             "lead_vocals": "lead",
             "backing_vocals": "backing",
