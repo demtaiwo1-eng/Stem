@@ -6,6 +6,7 @@ on:
     paths:
       - "cloud-worker/**"
       - ".github/workflows/stem-free-cpu-worker.yml"
+      - "supabase/functions/stem-api/index.ts"
   pull_request:
     paths:
       - "cloud-worker/**"
