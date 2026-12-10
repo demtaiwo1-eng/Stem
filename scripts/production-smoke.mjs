@@ -21,6 +21,19 @@ await page('', 'Make a new song', 'STEM homepage');
 await page('engineering-room.html', 'engineering-room-mount', 'Engineering Room');
 await page('separation.html', 'audio-file', 'Audio separation workspace');
 
+
+const configResponse = await read(new URL('api-config.js', BASE), 'STEM frontend API configuration');
+const config = await configResponse.text();
+for (const [label, marker] of [
+  ['canonical API base', 'https://eixzrtqqosbyyxxbpvjp.supabase.co/functions/v1/stem-api'],
+  ['canonical Supabase project', 'https://eixzrtqqosbyyxxbpvjp.supabase.co'],
+  ['private audio bucket', "window.STEM_STORAGE_BUCKET = 'stem-audio-private'"]
+]) {
+  if (!config.includes(marker)) throw new Error(`STEM frontend config is missing ${label}`);
+}
+if (/onrender\\.com|neon\\.tech/.test(config)) throw new Error('Legacy hosting endpoint found in public production config');
+process.stdout.write('PASS frontend api-config.js · canonical Supabase project, API and private bucket\n');
+
 const healthResponse = await read(`${API}/health`, 'STEM API health');
 const health = await healthResponse.json();
 if (health.ok !== true || health.database !== 'connected' || health.objectStorage !== true || health.workerConfigured !== true || health.processing !== 'github-actions-cpu') {
