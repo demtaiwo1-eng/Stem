@@ -2,13 +2,13 @@
   "name": "stem-audio-workbench",
   "version": "4.0.0",
   "private": true,
-  "description": "Open-source Demucs audio stem separation API backed by Neon Postgres and private object storage",
+  "description": "STEM audio workbench with Supabase Edge API, private storage and GitHub Actions CPU processing",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check public/app.js && node --check scripts/release-gate.mjs && node --check scripts/render-release-check.mjs",
-    "release:gate": "node scripts/release-gate.mjs"
+    "check": "node --check server.js && node --check public/app.js && node --check scripts/release-gate.mjs && node --check scripts/render-release-check.mjs && node --check scripts/production-smoke.mjs",
+    "release:gate": "node scripts/production-smoke.mjs"
   },
   "engines": {
     "node": ">=22"
