@@ -5,7 +5,11 @@ import { zipSync } from "npm:fflate@0.8.2";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const BUCKET = "stem-audio-private";
-const ORIGIN = "https://demtaiwo1-eng.github.io";
+const ALLOWED_ORIGINS = new Set([
+  "https://demtaiwo1-eng.github.io",
+  "https://stem-studio-web.onrender.com",
+]);
+const isAllowedOrigin = (req: Request) => ALLOWED_ORIGINS.has(req.headers.get("origin") || "");
 const db = createClient(SUPABASE_URL, SERVICE, { auth: { persistSession: false, autoRefreshToken: false } });
 const jwks = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
 const PUBLIC_KEY = "sb_publishable_g87GblqXdWCxKLbxkI6i6w_Tn_En2sR";
@@ -31,7 +35,7 @@ async function deleteStorageIdentity(userId: string | null | undefined) {
 
 
 const cors = {
-  "Access-Control-Allow-Origin": ORIGIN,
+  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Expose-Headers": "Content-Disposition, Content-Length",
@@ -276,7 +280,7 @@ Deno.serve(async (req: Request) => {
 
     if (p === "/api/jobs/upload-url" && req.method === "POST") {
       const a = await auth(req); if (!a) return fail("Sign in to your STEM account before uploading.", 401);
-      if (req.headers.get("origin") !== ORIGIN) return fail("Upload requests must come from the official STEM website.",403);
+      if (!isAllowedOrigin(req)) return fail("Upload requests must come from the official STEM website.",403);
       const b = await readJson(req);
       const id = crypto.randomUUID();
       const name = safe(String(b.name || "audio.wav"));
@@ -305,7 +309,7 @@ Deno.serve(async (req: Request) => {
     }
     if (p === "/api/jobs/import-suno" && req.method === "POST") {
       const a = await auth(req); if (!a) return fail("Sign in to your STEM account before importing a Suno song.", 401);
-      if (req.headers.get("origin") !== ORIGIN) return fail("Suno imports must come from the official STEM website.",403);
+      if (!isAllowedOrigin(req)) return fail("Suno imports must come from the official STEM website.",403);
       const b = await readJson(req);
       if (b.confirmRights !== true) return fail("Confirm that you own this song or have permission to download and process it.",403);
       const imported = await resolveSunoAudio(String(b.url || ""));
@@ -339,7 +343,7 @@ Deno.serve(async (req: Request) => {
     if (p === "/api/jobs" && req.method === "POST") {
       const a = await auth(req); if (!a) return fail("Sign in to your STEM account before queuing this upload.", 401);
       const b = await readJson(req);
-      if (req.headers.get("origin") !== ORIGIN) return fail("Upload requests must come from the official STEM website.",403);
+      if (!isAllowedOrigin(req)) return fail("Upload requests must come from the official STEM website.",403);
       const id = String(b.id||"");
       const expectedPrefix = "uploads/" + id + "/original";
       if (!id || !String(b.key||"").startsWith(expectedPrefix)) return fail("The upload path does not match this STEM job.",400);
@@ -449,7 +453,7 @@ Deno.serve(async (req: Request) => {
     const abortUpload=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/abort$/i);
     if(abortUpload&&req.method==="POST"){
       const a = await auth(req); if (!a) return fail("Sign in to cancel this upload.",401);
-      if(req.headers.get("origin")!==ORIGIN)return fail("Upload cancellation must come from the official STEM website.",403);
+      if(!isAllowedOrigin(req))return fail("Upload cancellation must come from the official STEM website.",403);
       const {data:job,error}=await db.from("stem_jobs").select("input_key,status,upload_auth_user_id,owner_id").eq("id",abortUpload[1]).maybeSingle();
       if(error)throw error;if(!job || job.owner_id !== a.userId)return fail("Separation job not found in this account.",404);
       if(job.input_key)return fail("This upload has already been queued and cannot be cancelled here.",409);
@@ -463,7 +467,7 @@ Deno.serve(async (req: Request) => {
     const cleanupJob=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/cleanup$/i);
     if(cleanupJob&&req.method==="POST"){
       const a = await auth(req); if (!a) return fail("Sign in to manage your saved separation.",401);
-      if(req.headers.get("origin")!==ORIGIN)return fail("Job cleanup must come from the official STEM website.",403);
+      if(!isAllowedOrigin(req))return fail("Job cleanup must come from the official STEM website.",403);
       const {data:job,error}=await db.from("stem_jobs").select("status,input_key,result_key,result_manifest,upload_auth_user_id,worker_auth_user_id,owner_id").eq("id",cleanupJob[1]).maybeSingle();
       if(error)throw error;if(!job || job.owner_id !== a.userId)return fail("Separation job not found in this account.",404);
       if(!["completed","failed"].includes(job.status))return fail("Only completed or failed jobs can be permanently cleaned up.",409);
@@ -477,7 +481,7 @@ Deno.serve(async (req: Request) => {
     const dispatchJob=p.match(/^\/api\/jobs\/([0-9a-f-]{36})\/dispatch$/i);
     if(dispatchJob && req.method==="POST"){
       const a = await auth(req); if (!a) return fail("Sign in to restart this separation job.",401);
-      if(req.headers.get("origin")!==ORIGIN) return fail("Worker dispatch must come from the official STEM website.",403);
+      if(!isAllowedOrigin(req)) return fail("Worker dispatch must come from the official STEM website.",403);
       const {data:job,error}=await db.from("stem_jobs").select("id,status,owner_id,input_key").eq("id",dispatchJob[1]).eq("owner_id",a.userId).maybeSingle();
       if(error) throw error;
       if(!job) return fail("Separation job not found in this account.",404);
